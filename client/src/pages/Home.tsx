@@ -46,9 +46,9 @@ const DEAD = 3;
 
 // Sprite paths (refined v2 bird + original pipe/ground/bg)
 const SPRITES = {
-  birdUp: "/manus-storage/bird_up_7cad3d9d.png",
-  birdMid: "/manus-storage/bird_mid_f1235a84.png",
-  birdDown: "/manus-storage/bird_down_f9a72a1b.png",
+  birdUp: "/manus-storage/bird_up_854159bb.png",
+  birdMid: "/manus-storage/bird_mid_2da5f97b.png",
+  birdDown: "/manus-storage/bird_down_c1fc8e79.png",
   pipeBody: "/manus-storage/pipe_body_b83d555b.png",
   pipeCap: "/manus-storage/pipe_cap_8e7f1464.png",
   ground: "/manus-storage/ground_6ae8b9ef.png",
