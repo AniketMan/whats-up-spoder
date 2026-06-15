@@ -1,10 +1,11 @@
 import { useEffect, useRef, useCallback } from "react";
 
 /**
- * Flappy Bird Clone - Sprite-based rendering
+ * Flappy Bird Clone - Sprite-based rendering + Web Audio sound effects
  * 
- * Uses freshly generated pixel art sprites loaded via drawImage.
- * Physics and gameplay calibrated to original via research.
+ * Sprites: freshly generated pixel art, rendered via drawImage.
+ * Sound: Web Audio API synthesized (no external audio files).
+ * Physics: calibrated to original via research.
  */
 
 // Canvas dimensions (original)
@@ -43,11 +44,11 @@ const PLAYING = 1;
 const DYING = 2;
 const DEAD = 3;
 
-// Sprite paths
+// Sprite paths (refined v2 bird + original pipe/ground/bg)
 const SPRITES = {
-  birdUp: "/manus-storage/bird_up_7cad3d9d.png",
-  birdMid: "/manus-storage/bird_mid_f1235a84.png",
-  birdDown: "/manus-storage/bird_down_f9a72a1b.png",
+  birdUp: "/manus-storage/bird_up_debe3773.png",
+  birdMid: "/manus-storage/bird_mid_b63ece13.png",
+  birdDown: "/manus-storage/bird_down_5d045430.png",
   pipeBody: "/manus-storage/pipe_body_b83d555b.png",
   pipeCap: "/manus-storage/pipe_cap_8e7f1464.png",
   ground: "/manus-storage/ground_6ae8b9ef.png",
@@ -83,6 +84,111 @@ interface GameState {
   firstPipeOffset: number;
 }
 
+// === SOUND ENGINE ===
+// All sounds synthesized via Web Audio API — no external files needed.
+class SoundEngine {
+  private ctx: AudioContext | null = null;
+
+  private getCtx(): AudioContext {
+    if (!this.ctx) {
+      this.ctx = new AudioContext();
+    }
+    if (this.ctx.state === "suspended") {
+      this.ctx.resume();
+    }
+    return this.ctx;
+  }
+
+  // Short upward chirp — the flap sound
+  flap() {
+    const ctx = this.getCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(400, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(800, ctx.currentTime + 0.08);
+    gain.gain.setValueAtTime(0.15, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.1);
+
+    osc.start(ctx.currentTime);
+    osc.stop(ctx.currentTime + 0.1);
+  }
+
+  // Quick bright ding — score point
+  score() {
+    const ctx = this.getCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(987, ctx.currentTime);
+    osc.frequency.setValueAtTime(1318, ctx.currentTime + 0.06);
+    gain.gain.setValueAtTime(0.2, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.15);
+
+    osc.start(ctx.currentTime);
+    osc.stop(ctx.currentTime + 0.15);
+  }
+
+  // Thud + noise burst — hit pipe/ground
+  hit() {
+    const ctx = this.getCtx();
+
+    // Low thud
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(150, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(60, ctx.currentTime + 0.15);
+    gain.gain.setValueAtTime(0.3, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.15);
+    osc.start(ctx.currentTime);
+    osc.stop(ctx.currentTime + 0.15);
+
+    // Noise burst
+    const bufferSize = ctx.sampleRate * 0.08;
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * (1 - i / bufferSize);
+    }
+    const noise = ctx.createBufferSource();
+    const noiseGain = ctx.createGain();
+    noise.buffer = buffer;
+    noise.connect(noiseGain);
+    noiseGain.connect(ctx.destination);
+    noiseGain.gain.setValueAtTime(0.15, ctx.currentTime);
+    noiseGain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.08);
+    noise.start(ctx.currentTime);
+    noise.stop(ctx.currentTime + 0.08);
+  }
+
+  // Descending swoosh — bird falling after death
+  swoosh() {
+    const ctx = this.getCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc.type = "sawtooth";
+    osc.frequency.setValueAtTime(500, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(100, ctx.currentTime + 0.3);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.3);
+
+    osc.start(ctx.currentTime);
+    osc.stop(ctx.currentTime + 0.3);
+  }
+}
+
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -108,16 +214,20 @@ export default function Home() {
   });
   const rafRef = useRef<number>(0);
   const imagesRef = useRef<Record<string, HTMLImageElement>>({});
+  const soundRef = useRef<SoundEngine>(new SoundEngine());
 
   const flap = useCallback(() => {
     const gs = gsRef.current;
+    const sound = soundRef.current;
     if (gs.state === READY) {
       gs.state = PLAYING;
       gs.bird.vel = FLAP_VELOCITY;
       gs.firstPipeOffset = Math.floor(Math.random() * 40) + 60;
       gs.frameTick = -gs.firstPipeOffset;
+      sound.flap();
     } else if (gs.state === PLAYING) {
       gs.bird.vel = FLAP_VELOCITY;
+      sound.flap();
     } else if (gs.state === DEAD) {
       gs.state = READY;
       gs.bird = { y: 200, vel: 0, rot: 0, frame: 0, tick: 0 };
@@ -134,6 +244,8 @@ export default function Home() {
     if (!canvas) return;
     const ctx = canvas.getContext("2d")!;
     ctx.imageSmoothingEnabled = false;
+
+    const sound = soundRef.current;
 
     // Input handlers
     const onKey = (e: KeyboardEvent) => {
@@ -192,6 +304,7 @@ export default function Home() {
           if (!gs.pipes[i].scored && gs.pipes[i].x + PIPE_WIDTH < BIRD_X) {
             gs.pipes[i].scored = true;
             gs.score++;
+            sound.score();
           }
           if (gs.pipes[i].x < -PIPE_WIDTH - 10) {
             gs.pipes.splice(i, 1);
@@ -204,6 +317,7 @@ export default function Home() {
           gs.state = DYING;
           gs.flash = 6;
           gs.deathTick = 0;
+          sound.hit();
           if (gs.score > gs.best) {
             gs.best = gs.score;
             localStorage.setItem("flappy_best", gs.best.toString());
@@ -214,6 +328,11 @@ export default function Home() {
         gs.bird.y += gs.bird.vel;
         gs.bird.rot = Math.min(gs.bird.rot + 4, TERMINAL_ROTATION);
         gs.deathTick++;
+
+        // Play swoosh once at start of death fall
+        if (gs.deathTick === 5) {
+          sound.swoosh();
+        }
 
         if (gs.bird.y + BIRD_H >= PLAY_H || gs.deathTick > 60) {
           gs.bird.y = Math.min(gs.bird.y, PLAY_H - BIRD_H);
@@ -273,11 +392,10 @@ export default function Home() {
       const gapTop = pipe.gapY - PIPE_GAP / 2;
       const gapBot = pipe.gapY + PIPE_GAP / 2;
 
-      // Top pipe body (draw from top down to cap)
+      // Top pipe body
       if (img.pipeBody) {
         const topBodyH = gapTop - PIPE_CAP_HEIGHT;
         if (topBodyH > 0) {
-          // Flip vertically for top pipe
           ctx.save();
           ctx.translate(pipe.x, gapTop - PIPE_CAP_HEIGHT);
           ctx.scale(1, -1);
@@ -286,7 +404,7 @@ export default function Home() {
         }
       }
 
-      // Top pipe cap (at bottom of top pipe)
+      // Top pipe cap
       if (img.pipeCap) {
         const capX = pipe.x - PIPE_CAP_EXTEND;
         ctx.drawImage(img.pipeCap, capX, gapTop - PIPE_CAP_HEIGHT, PIPE_CAP_WIDTH, PIPE_CAP_HEIGHT);
@@ -417,7 +535,7 @@ export default function Home() {
         ctx.fill();
       }
 
-      // Score
+      // Score text
       ctx.font = "bold 14px Arial";
       ctx.textAlign = "left";
       ctx.fillStyle = "#5C4033";
@@ -476,15 +594,13 @@ export default function Home() {
           }
         }
 
-        // Cap collision (wider)
+        // Cap collision (wider than body)
         const capLeft = pipe.x - PIPE_CAP_EXTEND;
         const capRight = pipe.x + PIPE_WIDTH + PIPE_CAP_EXTEND;
         if (bRight > capLeft && bLeft < capRight) {
-          // Top cap
           if (bBot > gapTop - PIPE_CAP_HEIGHT && bTop < gapTop) {
             return true;
           }
-          // Bottom cap
           if (bTop < gapBot + PIPE_CAP_HEIGHT && bBot > gapBot) {
             return true;
           }
