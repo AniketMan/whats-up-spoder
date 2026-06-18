@@ -331,7 +331,7 @@ export default function Home() {
       }
 
       moving.current = false;
-    }, 120); // slightly after 100ms slide
+    }, 170); // after 150ms spring slide completes
 
   }, [numGrid, gameOver, gameWon, keepPlaying, bestScore]);
 
@@ -434,7 +434,7 @@ export default function Home() {
                 position: "absolute",
                 width: TILE_SIZE, height: TILE_SIZE,
                 transform: `translate(${pos.x}px, ${pos.y}px)`,
-                transition: "transform 100ms ease-in-out",
+                transition: "transform 150ms cubic-bezier(0.25, 1.2, 0.5, 1)",
                 zIndex: tile.animClass === "merged" ? 20 : 10,
               }}
             >
@@ -485,11 +485,16 @@ export default function Home() {
       <style>{`
         @keyframes tile-appear-anim {
           0% { transform: scale(0); opacity: 0; }
+          50% { transform: scale(1.1); opacity: 1; }
+          70% { transform: scale(0.95); }
           100% { transform: scale(1); opacity: 1; }
         }
         @keyframes tile-pop-anim {
           0% { transform: scale(1); }
-          50% { transform: scale(1.2); }
+          20% { transform: scale(1.3); }
+          40% { transform: scale(0.92); }
+          60% { transform: scale(1.08); }
+          80% { transform: scale(0.98); }
           100% { transform: scale(1); }
         }
         @keyframes score-move-up {
@@ -501,10 +506,10 @@ export default function Home() {
           100% { opacity: 1; }
         }
         .tile-appear {
-          animation: tile-appear-anim 200ms ease 100ms both;
+          animation: tile-appear-anim 300ms cubic-bezier(0.34, 1.56, 0.64, 1) 80ms both;
         }
         .tile-pop {
-          animation: tile-pop-anim 200ms ease 100ms both;
+          animation: tile-pop-anim 400ms cubic-bezier(0.34, 1.56, 0.64, 1) 80ms both;
         }
         .score-addition-anim {
           animation: score-move-up 600ms ease-in forwards;
