@@ -139,8 +139,8 @@ function moveTileGrid(tileGrid: TileGrid, direction: "up" | "down" | "left" | "r
     while (j < filtered.length) {
       if (j + 1 < filtered.length && filtered[j].value === filtered[j + 1].value) {
         const mergedValue = filtered[j].value * 2;
-        // Keep the first tile's ID but update value — this preserves identity for animation
-        const mergedTile: TileRef = { id: filtered[j].id, value: mergedValue };
+        // NEW id so framer-motion mounts it fresh with pop animation
+        const mergedTile: TileRef = { id: genId(), value: mergedValue };
         result.push(mergedTile);
         mergedTileIds.add(mergedTile.id);
         score += mergedValue;
@@ -192,7 +192,7 @@ function tilePos(row: number, col: number): { x: number; y: number } {
 
 // Spring configs
 const slideSpring = { type: "spring" as const, stiffness: 800, damping: 50, mass: 0.8 };
-const popSpring = { type: "spring" as const, stiffness: 600, damping: 15, mass: 0.6 };
+const popSpring = { type: "spring" as const, stiffness: 400, damping: 10, mass: 0.5 };
 const appearSpring = { type: "spring" as const, stiffness: 500, damping: 20, mass: 0.5 };
 
 export default function Home() {
@@ -410,17 +410,23 @@ export default function Home() {
             return (
               <motion.div
                 key={tile.id}
-                initial={tile.isNew ? { scale: 0, x: pos.x, y: pos.y } : false}
+                initial={
+                  tile.isNew
+                    ? { scale: 0, x: pos.x, y: pos.y }
+                    : tile.isMerged
+                    ? { scale: 0, x: pos.x, y: pos.y }
+                    : false
+                }
                 animate={{
                   x: pos.x,
                   y: pos.y,
-                  scale: tile.isMerged ? [1, 1.25, 1] : 1,
+                  scale: 1,
                 }}
                 transition={
                   tile.isNew
                     ? { scale: appearSpring, x: slideSpring, y: slideSpring }
                     : tile.isMerged
-                    ? { x: slideSpring, y: slideSpring, scale: popSpring }
+                    ? { scale: popSpring, x: slideSpring, y: slideSpring }
                     : { x: slideSpring, y: slideSpring }
                 }
                 style={{
