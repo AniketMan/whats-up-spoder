@@ -3,17 +3,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 /**
  * 2048 Game - Faithful clone of Gabriele Cirulli's original
  * 
- * Design reference:
- * - Font: "Clear Sans", "Helvetica Neue", Arial, sans-serif
- * - Page bg: #faf8ef, text: #776e65
- * - Board bg: #bbada0, cell bg: rgba(238,228,218,0.35)
- * - Tile slide: 100ms ease-in-out
- * - New tile appear: 200ms ease (scale 0->1) with 100ms delay
- * - Merge pop: 200ms ease (scale 0->1.2->1) with 100ms delay
- * - 90% chance tile-2, 10% chance tile-4
+ * Key animation approach:
+ * - Tiles have PERSISTENT IDs that survive across moves
+ * - React transitions the transform property as the tile's row/col changes
+ * - New tiles spawn with scale(0)->scale(1) animation
+ * - Merged tiles get a pop (scale 1->1.2->1) animation
+ * - Slide duration: 100ms ease-in-out (from original CSS)
+ * - Appear: 200ms ease with 100ms delay
+ * - Pop: 200ms ease with 100ms delay
  */
 
-// Tile colors from original source
 const TILE_COLORS: Record<number, { bg: string; text: string }> = {
   2: { bg: "#eee4da", text: "#776e65" },
   4: { bg: "#ede0c8", text: "#776e65" },
@@ -41,391 +40,326 @@ function getTileFontSize(value: number): string {
   return "30px";
 }
 
-// Glow for tiles >= 128
 function getTileGlow(value: number): string {
   if (value < 128) return "none";
   const power = Math.log2(value);
-  const intensity = (power - 6) / 7.94; // normalized 0-1
+  const intensity = (power - 6) / 7.94;
   const glowAlpha = Math.min(intensity * 0.55556, 0.55556);
   const insetAlpha = Math.min(intensity * 0.33333, 0.33333);
   return `0 0 30px 10px rgba(243,215,116,${glowAlpha.toFixed(4)}), inset 0 0 0 1px rgba(255,255,255,${insetAlpha.toFixed(4)})`;
 }
 
-// Types
-interface Tile {
+// Tile state with persistent identity
+interface TileState {
   id: number;
   value: number;
   row: number;
   col: number;
-  isNew: boolean;
-  isMerged: boolean;
-  prevRow?: number;
-  prevCol?: number;
+  animClass: "" | "new" | "merged";
 }
 
 type Grid = (number | null)[][];
 
-let tileIdCounter = 0;
-function nextTileId() {
-  return ++tileIdCounter;
-}
+let nextId = 0;
+function genId() { return ++nextId; }
 
-// Core game logic
 function createEmptyGrid(): Grid {
   return Array.from({ length: 4 }, () => Array(4).fill(null));
 }
 
 function getEmptyCells(grid: Grid): [number, number][] {
   const cells: [number, number][] = [];
-  for (let r = 0; r < 4; r++) {
-    for (let c = 0; c < 4; c++) {
+  for (let r = 0; r < 4; r++)
+    for (let c = 0; c < 4; c++)
       if (grid[r][c] === null) cells.push([r, c]);
-    }
-  }
   return cells;
 }
 
-function addRandomTile(grid: Grid): [number, number, number] | null {
-  const empty = getEmptyCells(grid);
-  if (empty.length === 0) return null;
-  const [r, c] = empty[Math.floor(Math.random() * empty.length)];
-  const value = Math.random() < 0.9 ? 2 : 4;
-  grid[r][c] = value;
-  return [r, c, value];
-}
-
-function cloneGrid(grid: Grid): Grid {
-  return grid.map((row) => [...row]);
-}
-
-interface MoveResult {
-  grid: Grid;
-  score: number;
-  moved: boolean;
-  merges: [number, number][];
-  movements: { fromR: number; fromC: number; toR: number; toC: number; value: number }[];
-}
-
-function slide(line: (number | null)[]): {
-  result: (number | null)[];
-  score: number;
-  mergeIndices: number[];
-  movements: { from: number; to: number }[];
-} {
-  // Remove nulls
-  const filtered = line.filter((v) => v !== null) as number[];
-  const result: (number | null)[] = [];
-  let score = 0;
-  const mergeIndices: number[] = [];
-  const movements: { from: number; to: number }[] = [];
-
-  // Track original positions of non-null values
-  const originalPositions: number[] = [];
-  for (let i = 0; i < line.length; i++) {
-    if (line[i] !== null) originalPositions.push(i);
-  }
-
-  let i = 0;
-  let resultIdx = 0;
-  while (i < filtered.length) {
-    if (i + 1 < filtered.length && filtered[i] === filtered[i + 1]) {
-      // Merge
-      const merged = filtered[i] * 2;
-      result.push(merged);
-      score += merged;
-      mergeIndices.push(resultIdx);
-      movements.push({ from: originalPositions[i], to: resultIdx });
-      movements.push({ from: originalPositions[i + 1], to: resultIdx });
-      i += 2;
-    } else {
-      result.push(filtered[i]);
-      movements.push({ from: originalPositions[i], to: resultIdx });
-      i += 1;
-    }
-    resultIdx++;
-  }
-
-  while (result.length < 4) result.push(null);
-
-  return { result, score, mergeIndices, movements };
-}
-
-function moveGrid(grid: Grid, direction: "up" | "down" | "left" | "right"): MoveResult {
-  const newGrid = cloneGrid(grid);
-  let totalScore = 0;
-  let moved = false;
-  const merges: [number, number][] = [];
-  const movements: MoveResult["movements"] = [];
-
-  for (let i = 0; i < 4; i++) {
-    let line: (number | null)[] = [];
-
-    if (direction === "left") {
-      line = [newGrid[i][0], newGrid[i][1], newGrid[i][2], newGrid[i][3]];
-    } else if (direction === "right") {
-      line = [newGrid[i][3], newGrid[i][2], newGrid[i][1], newGrid[i][0]];
-    } else if (direction === "up") {
-      line = [newGrid[0][i], newGrid[1][i], newGrid[2][i], newGrid[3][i]];
-    } else {
-      line = [newGrid[3][i], newGrid[2][i], newGrid[1][i], newGrid[0][i]];
-    }
-
-    const { result, score, mergeIndices, movements: lineMoves } = slide(line);
-    totalScore += score;
-
-    // Check if line changed
-    for (let j = 0; j < 4; j++) {
-      if (line[j] !== result[j]) moved = true;
-    }
-
-    // Write back and record movements
-    for (let j = 0; j < 4; j++) {
-      let r: number, c: number;
-      if (direction === "left") {
-        r = i; c = j;
-      } else if (direction === "right") {
-        r = i; c = 3 - j;
-      } else if (direction === "up") {
-        r = j; c = i;
-      } else {
-        r = 3 - j; c = i;
-      }
-      newGrid[r][c] = result[j];
-    }
-
-    // Record merges
-    for (const mi of mergeIndices) {
-      let r: number, c: number;
-      if (direction === "left") { r = i; c = mi; }
-      else if (direction === "right") { r = i; c = 3 - mi; }
-      else if (direction === "up") { r = mi; c = i; }
-      else { r = 3 - mi; c = i; }
-      merges.push([r, c]);
-    }
-
-    // Record movements
-    for (const lm of lineMoves) {
-      let fromR: number, fromC: number, toR: number, toC: number;
-      if (direction === "left") {
-        fromR = i; fromC = lm.from; toR = i; toC = lm.to;
-      } else if (direction === "right") {
-        fromR = i; fromC = 3 - lm.from; toR = i; toC = 3 - lm.to;
-      } else if (direction === "up") {
-        fromR = lm.from; fromC = i; toR = lm.to; toC = i;
-      } else {
-        fromR = 3 - lm.from; fromC = i; toR = 3 - lm.to; toC = i;
-      }
-      const val = grid[fromR][fromC];
-      if (val !== null) {
-        movements.push({ fromR, fromC, toR, toC, value: val });
-      }
-    }
-  }
-
-  return { grid: newGrid, score: totalScore, moved, merges, movements };
-}
-
 function canMove(grid: Grid): boolean {
-  // Check for empty cells
-  for (let r = 0; r < 4; r++) {
+  for (let r = 0; r < 4; r++)
     for (let c = 0; c < 4; c++) {
       if (grid[r][c] === null) return true;
+      const v = grid[r][c];
+      if (c < 3 && grid[r][c + 1] === v) return true;
+      if (r < 3 && grid[r + 1][c] === v) return true;
     }
-  }
-  // Check for adjacent equal tiles
-  for (let r = 0; r < 4; r++) {
-    for (let c = 0; c < 4; c++) {
-      const val = grid[r][c];
-      if (c < 3 && grid[r][c + 1] === val) return true;
-      if (r < 3 && grid[r + 1][c] === val) return true;
-    }
-  }
   return false;
 }
 
 function hasWon(grid: Grid): boolean {
-  for (let r = 0; r < 4; r++) {
-    for (let c = 0; c < 4; c++) {
+  for (let r = 0; r < 4; r++)
+    for (let c = 0; c < 4; c++)
       if (grid[r][c] === 2048) return true;
-    }
-  }
   return false;
 }
 
-// Component
+// The core move logic operates on a "tile map" to preserve identities
+interface TileRef {
+  id: number;
+  value: number;
+}
+
+type TileGrid = (TileRef | null)[][];
+
+function emptyTileGrid(): TileGrid {
+  return Array.from({ length: 4 }, () => Array(4).fill(null));
+}
+
+interface MoveOutput {
+  tileGrid: TileGrid;
+  numGrid: Grid;
+  score: number;
+  moved: boolean;
+  mergedIds: Set<number>; // IDs that were consumed in merges (to remove)
+  newMergedTiles: TileRef[]; // newly created merged tiles (for pop anim)
+}
+
+function moveTileGrid(tileGrid: TileGrid, direction: "up" | "down" | "left" | "right"): MoveOutput {
+  const newTileGrid = emptyTileGrid();
+  const numGrid = createEmptyGrid();
+  let score = 0;
+  let moved = false;
+  const mergedIds = new Set<number>();
+  const newMergedTiles: TileRef[] = [];
+
+  // Process each line
+  for (let i = 0; i < 4; i++) {
+    // Extract line of TileRefs
+    let line: (TileRef | null)[] = [];
+    if (direction === "left") {
+      line = [tileGrid[i][0], tileGrid[i][1], tileGrid[i][2], tileGrid[i][3]];
+    } else if (direction === "right") {
+      line = [tileGrid[i][3], tileGrid[i][2], tileGrid[i][1], tileGrid[i][0]];
+    } else if (direction === "up") {
+      line = [tileGrid[0][i], tileGrid[1][i], tileGrid[2][i], tileGrid[3][i]];
+    } else {
+      line = [tileGrid[3][i], tileGrid[2][i], tileGrid[1][i], tileGrid[0][i]];
+    }
+
+    // Filter non-null
+    const filtered = line.filter((t) => t !== null) as TileRef[];
+
+    // Slide and merge
+    const result: TileRef[] = [];
+    let j = 0;
+    while (j < filtered.length) {
+      if (j + 1 < filtered.length && filtered[j].value === filtered[j + 1].value) {
+        // Merge: create new tile with combined value, consume both old IDs
+        const mergedValue = filtered[j].value * 2;
+        const newTile: TileRef = { id: genId(), value: mergedValue };
+        result.push(newTile);
+        score += mergedValue;
+        mergedIds.add(filtered[j].id);
+        mergedIds.add(filtered[j + 1].id);
+        newMergedTiles.push(newTile);
+        j += 2;
+      } else {
+        result.push(filtered[j]);
+        j += 1;
+      }
+    }
+
+    // Pad with nulls
+    while (result.length < 4) result.push(null as any);
+
+    // Check if moved
+    for (let k = 0; k < 4; k++) {
+      const orig = line[k];
+      const res = result[k];
+      if ((orig === null) !== (res === null)) { moved = true; break; }
+      if (orig && res && orig.id !== res.id) { moved = true; break; }
+    }
+
+    // Write back
+    for (let k = 0; k < 4; k++) {
+      let r: number, c: number;
+      if (direction === "left") { r = i; c = k; }
+      else if (direction === "right") { r = i; c = 3 - k; }
+      else if (direction === "up") { r = k; c = i; }
+      else { r = 3 - k; c = i; }
+      newTileGrid[r][c] = result[k] || null;
+      numGrid[r][c] = result[k] ? result[k].value : null;
+    }
+  }
+
+  return { tileGrid: newTileGrid, numGrid, score, moved, mergedIds, newMergedTiles };
+}
+
+// Board dimensions (original: 500px, 15px padding, 15px gaps, 4x4)
+const BOARD_SIZE = 500;
+const PADDING = 15;
+const GAP = 15;
+const CELL_SIZE = (BOARD_SIZE - PADDING * 2 - GAP * 3) / 4; // ~106.25
+const TILE_SIZE = 107;
+
+function tilePos(row: number, col: number): { x: number; y: number } {
+  return {
+    x: PADDING + col * (CELL_SIZE + GAP),
+    y: PADDING + row * (CELL_SIZE + GAP),
+  };
+}
+
 export default function Home() {
-  const [grid, setGrid] = useState<Grid>(createEmptyGrid);
-  const [tiles, setTiles] = useState<Tile[]>([]);
+  const [tiles, setTiles] = useState<TileState[]>([]);
+  const [numGrid, setNumGrid] = useState<Grid>(createEmptyGrid);
+  const tileGridRef = useRef<TileGrid>(emptyTileGrid());
   const [score, setScore] = useState(0);
   const [bestScore, setBestScore] = useState(() => {
-    const saved = localStorage.getItem("2048-best");
-    return saved ? parseInt(saved, 10) : 0;
+    const s = localStorage.getItem("2048-best");
+    return s ? parseInt(s, 10) : 0;
   });
   const [gameOver, setGameOver] = useState(false);
   const [gameWon, setGameWon] = useState(false);
   const [keepPlaying, setKeepPlaying] = useState(false);
   const [scoreAdd, setScoreAdd] = useState<{ value: number; key: number } | null>(null);
-  const scoreAddKey = useRef(0);
-  const animating = useRef(false);
-
-  // Touch handling
+  const scoreKey = useRef(0);
+  const moving = useRef(false);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
 
-  const initGame = useCallback(() => {
-    const newGrid = createEmptyGrid();
-    addRandomTile(newGrid);
-    addRandomTile(newGrid);
-
-    const initialTiles: Tile[] = [];
+  // Convert tileGrid to renderable TileState[]
+  function tileGridToStates(tg: TileGrid, animOverrides: Map<number, "" | "new" | "merged">): TileState[] {
+    const states: TileState[] = [];
     for (let r = 0; r < 4; r++) {
       for (let c = 0; c < 4; c++) {
-        if (newGrid[r][c] !== null) {
-          initialTiles.push({
-            id: nextTileId(),
-            value: newGrid[r][c]!,
+        const ref = tg[r][c];
+        if (ref) {
+          states.push({
+            id: ref.id,
+            value: ref.value,
             row: r,
             col: c,
-            isNew: true,
-            isMerged: false,
+            animClass: animOverrides.get(ref.id) || "",
           });
         }
       }
     }
+    return states;
+  }
 
-    setGrid(newGrid);
-    setTiles(initialTiles);
+  const initGame = useCallback(() => {
+    const tg = emptyTileGrid();
+    const ng = createEmptyGrid();
+
+    // Add two random tiles
+    for (let n = 0; n < 2; n++) {
+      const empty = getEmptyCells(ng);
+      if (empty.length === 0) break;
+      const [r, c] = empty[Math.floor(Math.random() * empty.length)];
+      const val = Math.random() < 0.9 ? 2 : 4;
+      ng[r][c] = val;
+      tg[r][c] = { id: genId(), value: val };
+    }
+
+    tileGridRef.current = tg;
+    setNumGrid(ng);
     setScore(0);
     setGameOver(false);
     setGameWon(false);
     setKeepPlaying(false);
     setScoreAdd(null);
+
+    const anims = new Map<number, "" | "new" | "merged">();
+    for (let r = 0; r < 4; r++)
+      for (let c = 0; c < 4; c++)
+        if (tg[r][c]) anims.set(tg[r][c]!.id, "new");
+
+    setTiles(tileGridToStates(tg, anims));
   }, []);
 
-  useEffect(() => {
-    initGame();
-  }, [initGame]);
+  useEffect(() => { initGame(); }, [initGame]);
 
-  const handleMove = useCallback(
-    (direction: "up" | "down" | "left" | "right") => {
-      if (animating.current) return;
-      if (gameOver || (gameWon && !keepPlaying)) return;
+  const handleMove = useCallback((direction: "up" | "down" | "left" | "right") => {
+    if (moving.current) return;
+    if (gameOver || (gameWon && !keepPlaying)) return;
 
-      const result = moveGrid(grid, direction);
-      if (!result.moved) return;
+    const result = moveTileGrid(tileGridRef.current, direction);
+    if (!result.moved) return;
 
-      animating.current = true;
+    moving.current = true;
 
-      // Update tiles with movement info
-      const newTiles: Tile[] = [];
-      const mergeSet = new Set(result.merges.map(([r, c]) => `${r},${c}`));
+    // Phase 1: Slide tiles to new positions (100ms)
+    // We keep the old tiles but update their positions to trigger CSS transition
+    tileGridRef.current = result.tileGrid;
+    setNumGrid(result.numGrid);
 
-      // Create tiles from the new grid state
-      for (let r = 0; r < 4; r++) {
-        for (let c = 0; c < 4; c++) {
-          if (result.grid[r][c] !== null) {
-            const isMerged = mergeSet.has(`${r},${c}`);
-            // Find where this tile came from
-            const movement = result.movements.find(
-              (m) => m.toR === r && m.toC === c
-            );
-            newTiles.push({
-              id: nextTileId(),
-              value: result.grid[r][c]!,
-              row: r,
-              col: c,
-              isNew: false,
-              isMerged,
-              prevRow: movement ? movement.fromR : r,
-              prevCol: movement ? movement.fromC : c,
-            });
-          }
-        }
-      }
+    // Build intermediate state: old tiles at new positions + merged tiles hidden initially
+    // Actually we need to show the sliding tiles moving, then after 100ms show merges and new tile
+    const slideAnims = new Map<number, "" | "new" | "merged">();
+    setTiles(tileGridToStates(result.tileGrid, slideAnims));
 
-      setTiles(newTiles);
-      setGrid(result.grid);
-
-      // Update score
-      if (result.score > 0) {
-        const newScore = score + result.score;
-        setScore(newScore);
-        scoreAddKey.current++;
-        setScoreAdd({ value: result.score, key: scoreAddKey.current });
+    // Update score immediately
+    if (result.score > 0) {
+      setScore((prev) => {
+        const newScore = prev + result.score;
         if (newScore > bestScore) {
           setBestScore(newScore);
           localStorage.setItem("2048-best", String(newScore));
         }
+        return newScore;
+      });
+      scoreKey.current++;
+      setScoreAdd({ value: result.score, key: scoreKey.current });
+    }
+
+    // Phase 2: After slide completes, add pop animation to merged tiles + spawn new tile
+    setTimeout(() => {
+      // Add new random tile
+      const empty = getEmptyCells(result.numGrid);
+      if (empty.length > 0) {
+        const [nr, nc] = empty[Math.floor(Math.random() * empty.length)];
+        const nv = Math.random() < 0.9 ? 2 : 4;
+        result.numGrid[nr][nc] = nv;
+        const newTileRef: TileRef = { id: genId(), value: nv };
+        result.tileGrid[nr][nc] = newTileRef;
+        tileGridRef.current = result.tileGrid;
+        setNumGrid([...result.numGrid]);
+
+        // Set animations
+        const anims = new Map<number, "" | "new" | "merged">();
+        anims.set(newTileRef.id, "new");
+        for (const mt of result.newMergedTiles) {
+          anims.set(mt.id, "merged");
+        }
+        setTiles(tileGridToStates(result.tileGrid, anims));
+
+        // Check game state
+        if (!keepPlaying && hasWon(result.numGrid)) {
+          setGameWon(true);
+        } else if (!canMove(result.numGrid)) {
+          setGameOver(true);
+        }
       }
 
-      // Add new tile after animation
-      setTimeout(() => {
-        const gridCopy = cloneGrid(result.grid);
-        const newTileInfo = addRandomTile(gridCopy);
+      moving.current = false;
+    }, 120); // slightly after 100ms slide
 
-        if (newTileInfo) {
-          const [nr, nc, nv] = newTileInfo;
-          setTiles((prev) => [
-            ...prev.map((t) => ({ ...t, isNew: false, isMerged: false, prevRow: undefined, prevCol: undefined })),
-            {
-              id: nextTileId(),
-              value: nv,
-              row: nr,
-              col: nc,
-              isNew: true,
-              isMerged: false,
-            },
-          ]);
-          setGrid(gridCopy);
+  }, [numGrid, gameOver, gameWon, keepPlaying, bestScore]);
 
-          // Check game state
-          if (!keepPlaying && hasWon(gridCopy)) {
-            setGameWon(true);
-          } else if (!canMove(gridCopy)) {
-            setGameOver(true);
-          }
-        }
-
-        animating.current = false;
-      }, 150);
-    },
-    [grid, score, bestScore, gameOver, gameWon, keepPlaying]
-  );
-
-  // Keyboard controls
+  // Keyboard
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) {
+    const handler = (e: KeyboardEvent) => {
+      const map: Record<string, "up" | "down" | "left" | "right"> = {
+        ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right",
+      };
+      if (map[e.key]) {
         e.preventDefault();
-        const dirMap: Record<string, "up" | "down" | "left" | "right"> = {
-          ArrowUp: "up",
-          ArrowDown: "down",
-          ArrowLeft: "left",
-          ArrowRight: "right",
-        };
-        handleMove(dirMap[e.key]);
+        handleMove(map[e.key]);
       }
     };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
   }, [handleMove]);
 
-  // Touch controls
-  const handleTouchStart = (e: React.TouchEvent) => {
-    const touch = e.touches[0];
-    touchStart.current = { x: touch.clientX, y: touch.clientY };
+  // Touch
+  const onTouchStart = (e: React.TouchEvent) => {
+    touchStart.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
   };
-
-  const handleTouchEnd = (e: React.TouchEvent) => {
+  const onTouchEnd = (e: React.TouchEvent) => {
     if (!touchStart.current) return;
-    const touch = e.changedTouches[0];
-    const dx = touch.clientX - touchStart.current.x;
-    const dy = touch.clientY - touchStart.current.y;
-    const absDx = Math.abs(dx);
-    const absDy = Math.abs(dy);
-
-    if (Math.max(absDx, absDy) < 30) return; // Too short
-
-    if (absDx > absDy) {
+    const dx = e.changedTouches[0].clientX - touchStart.current.x;
+    const dy = e.changedTouches[0].clientY - touchStart.current.y;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 30) return;
+    if (Math.abs(dx) > Math.abs(dy)) {
       handleMove(dx > 0 ? "right" : "left");
     } else {
       handleMove(dy > 0 ? "down" : "up");
@@ -433,238 +367,85 @@ export default function Home() {
     touchStart.current = null;
   };
 
-  // Cell size calculations (matching original: 500px board, 15px padding, 15px gaps)
-  const BOARD_SIZE = 500;
-  const PADDING = 15;
-  const GAP = 15;
-  const CELL_SIZE = (BOARD_SIZE - PADDING * 2 - GAP * 3) / 4; // ~106.25px
-  const TILE_SIZE = 107;
-
-  function getTileTransform(row: number, col: number): string {
-    const x = PADDING + col * (CELL_SIZE + GAP);
-    const y = PADDING + row * (CELL_SIZE + GAP);
-    return `translate(${x}px, ${y}px)`;
-  }
-
   return (
-    <div
-      style={{
-        margin: 0,
-        padding: 0,
-        background: "#faf8ef",
-        color: "#776e65",
-        fontFamily: '"Clear Sans", "Helvetica Neue", Arial, sans-serif',
-        fontSize: "18px",
-        minHeight: "100vh",
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        paddingTop: "40px",
-        paddingBottom: "40px",
-      }}
-    >
+    <div style={{
+      margin: 0, padding: 0, background: "#faf8ef", color: "#776e65",
+      fontFamily: '"Clear Sans", "Helvetica Neue", Arial, sans-serif',
+      fontSize: "18px", minHeight: "100vh", display: "flex", flexDirection: "column",
+      alignItems: "center", paddingTop: "40px", paddingBottom: "40px",
+    }}>
       {/* Header */}
       <div style={{ width: BOARD_SIZE, marginBottom: "10px" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-          <h1
-            style={{
-              fontSize: "80px",
-              fontWeight: "bold",
-              margin: 0,
-              lineHeight: "80px",
-              color: "#776e65",
-            }}
-          >
+          <h1 style={{ fontSize: "80px", fontWeight: "bold", margin: 0, lineHeight: "80px", color: "#776e65" }}>
             2048
           </h1>
           <div style={{ display: "flex", gap: "5px" }}>
-            {/* Score */}
-            <div
-              style={{
-                position: "relative",
-                background: "#bbada0",
-                padding: "15px 25px",
-                borderRadius: "3px",
-                color: "white",
-                fontWeight: "bold",
-                fontSize: "25px",
-                textAlign: "center",
-                minWidth: "60px",
-                height: "25px",
-                lineHeight: "25px",
-              }}
-            >
-              <div
-                style={{
-                  position: "absolute",
-                  width: "100%",
-                  top: "5px",
-                  left: 0,
-                  textTransform: "uppercase",
-                  fontSize: "13px",
-                  lineHeight: "13px",
-                  color: "#eee4da",
-                }}
-              >
-                SCORE
-              </div>
-              <div style={{ marginTop: "10px" }}>{score}</div>
-              {scoreAdd && (
-                <div
-                  key={scoreAdd.key}
-                  style={{
-                    position: "absolute",
-                    right: "30px",
-                    top: "25px",
-                    color: "rgba(119,110,101,0.9)",
-                    fontSize: "25px",
-                    fontWeight: "bold",
-                    animation: "moveUp 600ms ease-in forwards",
-                  }}
-                >
-                  +{scoreAdd.value}
-                </div>
-              )}
-            </div>
-            {/* Best */}
-            <div
-              style={{
-                position: "relative",
-                background: "#bbada0",
-                padding: "15px 25px",
-                borderRadius: "3px",
-                color: "white",
-                fontWeight: "bold",
-                fontSize: "25px",
-                textAlign: "center",
-                minWidth: "60px",
-                height: "25px",
-                lineHeight: "25px",
-              }}
-            >
-              <div
-                style={{
-                  position: "absolute",
-                  width: "100%",
-                  top: "5px",
-                  left: 0,
-                  textTransform: "uppercase",
-                  fontSize: "13px",
-                  lineHeight: "13px",
-                  color: "#eee4da",
-                }}
-              >
-                BEST
-              </div>
-              <div style={{ marginTop: "10px" }}>{bestScore}</div>
-            </div>
+            {/* Score box */}
+            <ScoreBox label="SCORE" value={score} addition={scoreAdd} />
+            {/* Best box */}
+            <ScoreBox label="BEST" value={bestScore} addition={null} />
           </div>
         </div>
 
-        {/* Subtitle + New Game */}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "10px" }}>
           <p style={{ margin: 0, lineHeight: "1.65" }}>
             Join the numbers and get to the <strong>2048 tile!</strong>
           </p>
-          <button
-            onClick={initGame}
-            style={{
-              background: "#8f7a66",
-              borderRadius: "3px",
-              padding: "0 20px",
-              color: "#f9f6f2",
-              border: "none",
-              height: "40px",
-              lineHeight: "42px",
-              fontWeight: "bold",
-              fontSize: "18px",
-              cursor: "pointer",
-              fontFamily: "inherit",
-            }}
-          >
-            New Game
-          </button>
+          <button onClick={initGame} style={buttonStyle}>New Game</button>
         </div>
       </div>
 
       {/* Game Board */}
       <div
-        onTouchStart={handleTouchStart}
-        onTouchEnd={handleTouchEnd}
+        onTouchStart={onTouchStart}
+        onTouchEnd={onTouchEnd}
         style={{
-          position: "relative",
-          width: BOARD_SIZE,
-          height: BOARD_SIZE,
-          background: "#bbada0",
-          borderRadius: "6px",
-          padding: 0,
-          boxSizing: "border-box",
-          touchAction: "none",
-          userSelect: "none",
+          position: "relative", width: BOARD_SIZE, height: BOARD_SIZE,
+          background: "#bbada0", borderRadius: "6px",
+          touchAction: "none", userSelect: "none",
         }}
       >
-        {/* Grid cells (background) */}
-        {Array.from({ length: 4 }).map((_, r) =>
-          Array.from({ length: 4 }).map((_, c) => (
-            <div
-              key={`cell-${r}-${c}`}
-              style={{
-                position: "absolute",
-                width: CELL_SIZE,
-                height: CELL_SIZE,
-                borderRadius: "3px",
-                background: "rgba(238,228,218,0.35)",
-                top: PADDING + r * (CELL_SIZE + GAP),
-                left: PADDING + c * (CELL_SIZE + GAP),
-              }}
-            />
-          ))
-        )}
+        {/* Background grid cells */}
+        {Array.from({ length: 16 }).map((_, idx) => {
+          const r = Math.floor(idx / 4);
+          const c = idx % 4;
+          const pos = tilePos(r, c);
+          return (
+            <div key={`cell-${idx}`} style={{
+              position: "absolute", width: CELL_SIZE, height: CELL_SIZE,
+              borderRadius: "3px", background: "rgba(238,228,218,0.35)",
+              top: pos.y, left: pos.x,
+            }} />
+          );
+        })}
 
-        {/* Tiles */}
+        {/* Animated tiles */}
         {tiles.map((tile) => {
-          const style = getTileStyle(tile.value);
+          const colors = getTileStyle(tile.value);
+          const pos = tilePos(tile.row, tile.col);
           const fontSize = getTileFontSize(tile.value);
           const glow = getTileGlow(tile.value);
-
-          let animClass = "";
-          if (tile.isNew) animClass = "tile-new";
-          else if (tile.isMerged) animClass = "tile-merged";
-
-          // Calculate position
-          const transform = getTileTransform(tile.row, tile.col);
-
-          // For sliding animation, start at previous position
-          const startTransform =
-            tile.prevRow !== undefined && tile.prevCol !== undefined
-              ? getTileTransform(tile.prevRow, tile.prevCol)
-              : transform;
 
           return (
             <div
               key={tile.id}
-              className={animClass}
               style={{
                 position: "absolute",
-                width: TILE_SIZE,
-                height: TILE_SIZE,
-                transform,
-                transition: tile.prevRow !== undefined ? "transform 100ms ease-in-out" : "none",
-                zIndex: tile.isMerged ? 20 : 10,
+                width: TILE_SIZE, height: TILE_SIZE,
+                transform: `translate(${pos.x}px, ${pos.y}px)`,
+                transition: "transform 100ms ease-in-out",
+                zIndex: tile.animClass === "merged" ? 20 : 10,
               }}
             >
               <div
-                className={animClass ? `${animClass}-inner` : ""}
+                className={tile.animClass === "new" ? "tile-appear" : tile.animClass === "merged" ? "tile-pop" : ""}
                 style={{
-                  width: TILE_SIZE,
-                  height: TILE_SIZE,
-                  lineHeight: `${TILE_SIZE}px`,
-                  borderRadius: "3px",
-                  background: style.bg,
-                  color: style.text,
-                  textAlign: "center",
-                  fontWeight: "bold",
-                  fontSize,
+                  width: "100%", height: "100%",
+                  borderRadius: "3px", display: "flex",
+                  alignItems: "center", justifyContent: "center",
+                  background: colors.bg, color: colors.text,
+                  fontWeight: "bold", fontSize,
                   boxShadow: glow,
                 }}
               >
@@ -674,109 +455,21 @@ export default function Home() {
           );
         })}
 
-        {/* Game Over Overlay */}
+        {/* Game Over */}
         {gameOver && (
-          <div
-            style={{
-              position: "absolute",
-              top: 0,
-              right: 0,
-              bottom: 0,
-              left: 0,
-              background: "rgba(238,228,218,0.5)",
-              zIndex: 100,
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              justifyContent: "center",
-              borderRadius: "6px",
-              animation: "fadeIn 800ms ease 200ms both",
-            }}
-          >
-            <p style={{ fontSize: "60px", fontWeight: "bold", margin: 0, color: "#776e65" }}>
-              Game over!
-            </p>
-            <button
-              onClick={initGame}
-              style={{
-                marginTop: "30px",
-                background: "#8f7a66",
-                borderRadius: "3px",
-                padding: "0 20px",
-                color: "#f9f6f2",
-                border: "none",
-                height: "40px",
-                lineHeight: "42px",
-                fontWeight: "bold",
-                fontSize: "18px",
-                cursor: "pointer",
-                fontFamily: "inherit",
-              }}
-            >
-              Try again
-            </button>
+          <div style={overlayStyle("#rgba(238,228,218,0.5)")}>
+            <p style={{ fontSize: "60px", fontWeight: "bold", margin: 0, color: "#776e65" }}>Game over!</p>
+            <button onClick={initGame} style={{ ...buttonStyle, marginTop: "30px" }}>Try again</button>
           </div>
         )}
 
-        {/* Win Overlay */}
+        {/* Win */}
         {gameWon && !keepPlaying && (
-          <div
-            style={{
-              position: "absolute",
-              top: 0,
-              right: 0,
-              bottom: 0,
-              left: 0,
-              background: "rgba(237,194,46,0.5)",
-              zIndex: 100,
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              justifyContent: "center",
-              borderRadius: "6px",
-              animation: "fadeIn 800ms ease 200ms both",
-            }}
-          >
-            <p style={{ fontSize: "60px", fontWeight: "bold", margin: 0, color: "#f9f6f2" }}>
-              You win!
-            </p>
+          <div style={overlayStyle("rgba(237,194,46,0.5)")}>
+            <p style={{ fontSize: "60px", fontWeight: "bold", margin: 0, color: "#f9f6f2" }}>You win!</p>
             <div style={{ marginTop: "30px", display: "flex", gap: "9px" }}>
-              <button
-                onClick={() => setKeepPlaying(true)}
-                style={{
-                  background: "#8f7a66",
-                  borderRadius: "3px",
-                  padding: "0 20px",
-                  color: "#f9f6f2",
-                  border: "none",
-                  height: "40px",
-                  lineHeight: "42px",
-                  fontWeight: "bold",
-                  fontSize: "18px",
-                  cursor: "pointer",
-                  fontFamily: "inherit",
-                }}
-              >
-                Keep going
-              </button>
-              <button
-                onClick={initGame}
-                style={{
-                  background: "#8f7a66",
-                  borderRadius: "3px",
-                  padding: "0 20px",
-                  color: "#f9f6f2",
-                  border: "none",
-                  height: "40px",
-                  lineHeight: "42px",
-                  fontWeight: "bold",
-                  fontSize: "18px",
-                  cursor: "pointer",
-                  fontFamily: "inherit",
-                }}
-              >
-                Try again
-              </button>
+              <button onClick={() => setKeepPlaying(true)} style={buttonStyle}>Keep going</button>
+              <button onClick={initGame} style={buttonStyle}>Try again</button>
             </div>
           </div>
         )}
@@ -788,34 +481,87 @@ export default function Home() {
         When two tiles with the same number touch, they <strong>merge into one!</strong>
       </p>
 
-      {/* CSS Animations */}
+      {/* Animations CSS */}
       <style>{`
-        @keyframes moveUp {
-          0% { top: 25px; opacity: 1; }
-          100% { top: -50px; opacity: 0; }
+        @keyframes tile-appear-anim {
+          0% { transform: scale(0); opacity: 0; }
+          100% { transform: scale(1); opacity: 1; }
         }
-        @keyframes fadeIn {
-          0% { opacity: 0; }
-          100% { opacity: 1; }
-        }
-        @keyframes appear {
-          0% { opacity: 0; transform: scale(0); }
-          100% { opacity: 1; transform: scale(1); }
-        }
-        @keyframes pop {
-          0% { transform: scale(0); }
+        @keyframes tile-pop-anim {
+          0% { transform: scale(1); }
           50% { transform: scale(1.2); }
           100% { transform: scale(1); }
         }
-        .tile-new .tile-new-inner,
-        .tile-new > div {
-          animation: appear 200ms ease 100ms backwards;
+        @keyframes score-move-up {
+          0% { transform: translateY(0); opacity: 1; }
+          100% { transform: translateY(-30px); opacity: 0; }
         }
-        .tile-merged .tile-merged-inner,
-        .tile-merged > div {
-          animation: pop 200ms ease 100ms backwards;
+        @keyframes overlay-fade {
+          0% { opacity: 0; }
+          100% { opacity: 1; }
+        }
+        .tile-appear {
+          animation: tile-appear-anim 200ms ease 100ms both;
+        }
+        .tile-pop {
+          animation: tile-pop-anim 200ms ease 100ms both;
+        }
+        .score-addition-anim {
+          animation: score-move-up 600ms ease-in forwards;
         }
       `}</style>
     </div>
   );
+}
+
+// Score box component
+function ScoreBox({ label, value, addition }: { label: string; value: number; addition: { value: number; key: number } | null }) {
+  return (
+    <div style={{
+      position: "relative", background: "#bbada0", borderRadius: "3px",
+      padding: "10px 20px 10px 20px", minWidth: "65px", textAlign: "center",
+    }}>
+      <div style={{
+        fontSize: "13px", fontWeight: "bold", letterSpacing: "0.5px",
+        color: "#eee4da", textTransform: "uppercase", lineHeight: "1",
+      }}>
+        {label}
+      </div>
+      <div style={{
+        fontSize: "25px", fontWeight: "bold", color: "white",
+        lineHeight: "1.2", marginTop: "4px",
+      }}>
+        {value}
+      </div>
+      {addition && (
+        <div
+          key={addition.key}
+          className="score-addition-anim"
+          style={{
+            position: "absolute", top: "50%", right: "10px",
+            fontSize: "18px", fontWeight: "bold",
+            color: "rgba(119,110,101,0.9)",
+          }}
+        >
+          +{addition.value}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const buttonStyle: React.CSSProperties = {
+  background: "#8f7a66", borderRadius: "3px", padding: "0 20px",
+  color: "#f9f6f2", border: "none", height: "40px", lineHeight: "42px",
+  fontWeight: "bold", fontSize: "18px", cursor: "pointer",
+  fontFamily: "inherit",
+};
+
+function overlayStyle(bg: string): React.CSSProperties {
+  return {
+    position: "absolute", top: 0, right: 0, bottom: 0, left: 0,
+    background: bg, zIndex: 100, display: "flex", flexDirection: "column",
+    alignItems: "center", justifyContent: "center", borderRadius: "6px",
+    animation: "overlay-fade 800ms ease 200ms both",
+  };
 }
