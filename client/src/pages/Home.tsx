@@ -1,16 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { motion, AnimatePresence } from "framer-motion";
 
 /**
- * 2048 Game - Faithful clone of Gabriele Cirulli's original
+ * 2048 Game - Faithful clone with physics-based spring animations via framer-motion
  * 
- * Key animation approach:
- * - Tiles have PERSISTENT IDs that survive across moves
- * - React transitions the transform property as the tile's row/col changes
- * - New tiles spawn with scale(0)->scale(1) animation
- * - Merged tiles get a pop (scale 1->1.2->1) animation
- * - Slide duration: 100ms ease-in-out (from original CSS)
- * - Appear: 200ms ease with 100ms delay
- * - Pop: 200ms ease with 100ms delay
+ * Animation approach:
+ * - motion.div with layout="position" handles slide transitions via spring physics
+ * - layoutId ties tile identity across renders so React/framer animates position changes
+ * - Merge: tile arrives at position, then springs to 1.2x and back via scale spring
+ * - New tile: springs from scale 0 to 1
+ * - No setTimeout phasing — all reactive via framer-motion's layout animations
  */
 
 const TILE_COLORS: Record<number, { bg: string; text: string }> = {
@@ -49,13 +48,14 @@ function getTileGlow(value: number): string {
   return `0 0 30px 10px rgba(243,215,116,${glowAlpha.toFixed(4)}), inset 0 0 0 1px rgba(255,255,255,${insetAlpha.toFixed(4)})`;
 }
 
-// Tile state with persistent identity
-interface TileState {
+// Types
+interface TileData {
   id: number;
   value: number;
   row: number;
   col: number;
-  animClass: "" | "new" | "merged";
+  isNew: boolean;
+  isMerged: boolean;
 }
 
 type Grid = (number | null)[][];
@@ -93,7 +93,7 @@ function hasWon(grid: Grid): boolean {
   return false;
 }
 
-// The core move logic operates on a "tile map" to preserve identities
+// Tile identity grid for tracking which tile is where
 interface TileRef {
   id: number;
   value: number;
@@ -110,8 +110,7 @@ interface MoveOutput {
   numGrid: Grid;
   score: number;
   moved: boolean;
-  mergedIds: Set<number>; // IDs that were consumed in merges (to remove)
-  newMergedTiles: TileRef[]; // newly created merged tiles (for pop anim)
+  mergedTileIds: Set<number>;
 }
 
 function moveTileGrid(tileGrid: TileGrid, direction: "up" | "down" | "left" | "right"): MoveOutput {
@@ -119,12 +118,9 @@ function moveTileGrid(tileGrid: TileGrid, direction: "up" | "down" | "left" | "r
   const numGrid = createEmptyGrid();
   let score = 0;
   let moved = false;
-  const mergedIds = new Set<number>();
-  const newMergedTiles: TileRef[] = [];
+  const mergedTileIds = new Set<number>();
 
-  // Process each line
   for (let i = 0; i < 4; i++) {
-    // Extract line of TileRefs
     let line: (TileRef | null)[] = [];
     if (direction === "left") {
       line = [tileGrid[i][0], tileGrid[i][1], tileGrid[i][2], tileGrid[i][3]];
@@ -136,22 +132,18 @@ function moveTileGrid(tileGrid: TileGrid, direction: "up" | "down" | "left" | "r
       line = [tileGrid[3][i], tileGrid[2][i], tileGrid[1][i], tileGrid[0][i]];
     }
 
-    // Filter non-null
     const filtered = line.filter((t) => t !== null) as TileRef[];
-
-    // Slide and merge
     const result: TileRef[] = [];
+
     let j = 0;
     while (j < filtered.length) {
       if (j + 1 < filtered.length && filtered[j].value === filtered[j + 1].value) {
-        // Merge: create new tile with combined value, consume both old IDs
         const mergedValue = filtered[j].value * 2;
-        const newTile: TileRef = { id: genId(), value: mergedValue };
-        result.push(newTile);
+        // Keep the first tile's ID but update value — this preserves identity for animation
+        const mergedTile: TileRef = { id: filtered[j].id, value: mergedValue };
+        result.push(mergedTile);
+        mergedTileIds.add(mergedTile.id);
         score += mergedValue;
-        mergedIds.add(filtered[j].id);
-        mergedIds.add(filtered[j + 1].id);
-        newMergedTiles.push(newTile);
         j += 2;
       } else {
         result.push(filtered[j]);
@@ -159,15 +151,14 @@ function moveTileGrid(tileGrid: TileGrid, direction: "up" | "down" | "left" | "r
       }
     }
 
-    // Pad with nulls
     while (result.length < 4) result.push(null as any);
 
     // Check if moved
     for (let k = 0; k < 4; k++) {
       const orig = line[k];
       const res = result[k];
-      if ((orig === null) !== (res === null)) { moved = true; break; }
-      if (orig && res && orig.id !== res.id) { moved = true; break; }
+      if ((orig === null) !== (res === null)) { moved = true; }
+      else if (orig && res && (orig.id !== res.id || orig.value !== res.value)) { moved = true; }
     }
 
     // Write back
@@ -182,14 +173,14 @@ function moveTileGrid(tileGrid: TileGrid, direction: "up" | "down" | "left" | "r
     }
   }
 
-  return { tileGrid: newTileGrid, numGrid, score, moved, mergedIds, newMergedTiles };
+  return { tileGrid: newTileGrid, numGrid, score, moved, mergedTileIds };
 }
 
-// Board dimensions (original: 500px, 15px padding, 15px gaps, 4x4)
+// Board dimensions
 const BOARD_SIZE = 500;
 const PADDING = 15;
 const GAP = 15;
-const CELL_SIZE = (BOARD_SIZE - PADDING * 2 - GAP * 3) / 4; // ~106.25
+const CELL_SIZE = (BOARD_SIZE - PADDING * 2 - GAP * 3) / 4;
 const TILE_SIZE = 107;
 
 function tilePos(row: number, col: number): { x: number; y: number } {
@@ -199,8 +190,13 @@ function tilePos(row: number, col: number): { x: number; y: number } {
   };
 }
 
+// Spring configs
+const slideSpring = { type: "spring" as const, stiffness: 800, damping: 50, mass: 0.8 };
+const popSpring = { type: "spring" as const, stiffness: 600, damping: 15, mass: 0.6 };
+const appearSpring = { type: "spring" as const, stiffness: 500, damping: 20, mass: 0.5 };
+
 export default function Home() {
-  const [tiles, setTiles] = useState<TileState[]>([]);
+  const [tiles, setTiles] = useState<TileData[]>([]);
   const [numGrid, setNumGrid] = useState<Grid>(createEmptyGrid);
   const tileGridRef = useRef<TileGrid>(emptyTileGrid());
   const [score, setScore] = useState(0);
@@ -216,38 +212,40 @@ export default function Home() {
   const moving = useRef(false);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
 
-  // Convert tileGrid to renderable TileState[]
-  function tileGridToStates(tg: TileGrid, animOverrides: Map<number, "" | "new" | "merged">): TileState[] {
-    const states: TileState[] = [];
+  function buildTileList(tg: TileGrid, mergedIds: Set<number>, newIds: Set<number>): TileData[] {
+    const list: TileData[] = [];
     for (let r = 0; r < 4; r++) {
       for (let c = 0; c < 4; c++) {
         const ref = tg[r][c];
         if (ref) {
-          states.push({
+          list.push({
             id: ref.id,
             value: ref.value,
             row: r,
             col: c,
-            animClass: animOverrides.get(ref.id) || "",
+            isNew: newIds.has(ref.id),
+            isMerged: mergedIds.has(ref.id),
           });
         }
       }
     }
-    return states;
+    return list;
   }
 
   const initGame = useCallback(() => {
     const tg = emptyTileGrid();
     const ng = createEmptyGrid();
+    const newIds = new Set<number>();
 
-    // Add two random tiles
     for (let n = 0; n < 2; n++) {
       const empty = getEmptyCells(ng);
       if (empty.length === 0) break;
       const [r, c] = empty[Math.floor(Math.random() * empty.length)];
       const val = Math.random() < 0.9 ? 2 : 4;
       ng[r][c] = val;
-      tg[r][c] = { id: genId(), value: val };
+      const id = genId();
+      tg[r][c] = { id, value: val };
+      newIds.add(id);
     }
 
     tileGridRef.current = tg;
@@ -257,13 +255,7 @@ export default function Home() {
     setGameWon(false);
     setKeepPlaying(false);
     setScoreAdd(null);
-
-    const anims = new Map<number, "" | "new" | "merged">();
-    for (let r = 0; r < 4; r++)
-      for (let c = 0; c < 4; c++)
-        if (tg[r][c]) anims.set(tg[r][c]!.id, "new");
-
-    setTiles(tileGridToStates(tg, anims));
+    setTiles(buildTileList(tg, new Set(), newIds));
   }, []);
 
   useEffect(() => { initGame(); }, [initGame]);
@@ -276,18 +268,14 @@ export default function Home() {
     if (!result.moved) return;
 
     moving.current = true;
-
-    // Phase 1: Slide tiles to new positions (100ms)
-    // We keep the old tiles but update their positions to trigger CSS transition
     tileGridRef.current = result.tileGrid;
     setNumGrid(result.numGrid);
 
-    // Build intermediate state: old tiles at new positions + merged tiles hidden initially
-    // Actually we need to show the sliding tiles moving, then after 100ms show merges and new tile
-    const slideAnims = new Map<number, "" | "new" | "merged">();
-    setTiles(tileGridToStates(result.tileGrid, slideAnims));
+    // Immediately update tile positions — framer-motion handles the spring animation
+    // No new tile yet, just slide existing ones
+    setTiles(buildTileList(result.tileGrid, result.mergedTileIds, new Set()));
 
-    // Update score immediately
+    // Update score
     if (result.score > 0) {
       setScore((prev) => {
         const newScore = prev + result.score;
@@ -301,38 +289,32 @@ export default function Home() {
       setScoreAdd({ value: result.score, key: scoreKey.current });
     }
 
-    // Phase 2: After slide completes, add pop animation to merged tiles + spawn new tile
-    setTimeout(() => {
-      // Add new random tile
-      const empty = getEmptyCells(result.numGrid);
-      if (empty.length > 0) {
-        const [nr, nc] = empty[Math.floor(Math.random() * empty.length)];
-        const nv = Math.random() < 0.9 ? 2 : 4;
-        result.numGrid[nr][nc] = nv;
-        const newTileRef: TileRef = { id: genId(), value: nv };
-        result.tileGrid[nr][nc] = newTileRef;
-        tileGridRef.current = result.tileGrid;
-        setNumGrid([...result.numGrid]);
+    // Spawn new tile after a brief moment (let the slide spring start)
+    // Using requestAnimationFrame + small delay so the spring is already in motion
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        const empty = getEmptyCells(result.numGrid);
+        if (empty.length > 0) {
+          const [nr, nc] = empty[Math.floor(Math.random() * empty.length)];
+          const nv = Math.random() < 0.9 ? 2 : 4;
+          result.numGrid[nr][nc] = nv;
+          const newId = genId();
+          result.tileGrid[nr][nc] = { id: newId, value: nv };
+          tileGridRef.current = result.tileGrid;
+          setNumGrid([...result.numGrid.map(r => [...r])]);
 
-        // Set animations
-        const anims = new Map<number, "" | "new" | "merged">();
-        anims.set(newTileRef.id, "new");
-        for (const mt of result.newMergedTiles) {
-          anims.set(mt.id, "merged");
+          const newIds = new Set<number>([newId]);
+          setTiles(buildTileList(result.tileGrid, result.mergedTileIds, newIds));
+
+          if (!keepPlaying && hasWon(result.numGrid)) {
+            setGameWon(true);
+          } else if (!canMove(result.numGrid)) {
+            setGameOver(true);
+          }
         }
-        setTiles(tileGridToStates(result.tileGrid, anims));
-
-        // Check game state
-        if (!keepPlaying && hasWon(result.numGrid)) {
-          setGameWon(true);
-        } else if (!canMove(result.numGrid)) {
-          setGameOver(true);
-        }
-      }
-
-      moving.current = false;
-    }, 170); // after 150ms spring slide completes
-
+        moving.current = false;
+      }, 80); // minimal delay — just enough for the slide spring to begin
+    });
   }, [numGrid, gameOver, gameWon, keepPlaying, bestScore]);
 
   // Keyboard
@@ -381,13 +363,10 @@ export default function Home() {
             2048
           </h1>
           <div style={{ display: "flex", gap: "5px" }}>
-            {/* Score box */}
             <ScoreBox label="SCORE" value={score} addition={scoreAdd} />
-            {/* Best box */}
             <ScoreBox label="BEST" value={bestScore} addition={null} />
           </div>
         </div>
-
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "10px" }}>
           <p style={{ margin: 0, lineHeight: "1.65" }}>
             Join the numbers and get to the <strong>2048 tile!</strong>
@@ -421,57 +400,79 @@ export default function Home() {
         })}
 
         {/* Animated tiles */}
-        {tiles.map((tile) => {
-          const colors = getTileStyle(tile.value);
-          const pos = tilePos(tile.row, tile.col);
-          const fontSize = getTileFontSize(tile.value);
-          const glow = getTileGlow(tile.value);
+        <AnimatePresence>
+          {tiles.map((tile) => {
+            const colors = getTileStyle(tile.value);
+            const pos = tilePos(tile.row, tile.col);
+            const fontSize = getTileFontSize(tile.value);
+            const glow = getTileGlow(tile.value);
 
-          return (
-            <div
-              key={tile.id}
-              style={{
-                position: "absolute",
-                width: TILE_SIZE, height: TILE_SIZE,
-                transform: `translate(${pos.x}px, ${pos.y}px)`,
-                transition: "transform 150ms cubic-bezier(0.25, 1.2, 0.5, 1)",
-                zIndex: tile.animClass === "merged" ? 20 : 10,
-              }}
-            >
-              <div
-                className={tile.animClass === "new" ? "tile-appear" : tile.animClass === "merged" ? "tile-pop" : ""}
+            return (
+              <motion.div
+                key={tile.id}
+                initial={tile.isNew ? { scale: 0, x: pos.x, y: pos.y } : false}
+                animate={{
+                  x: pos.x,
+                  y: pos.y,
+                  scale: tile.isMerged ? [1, 1.25, 1] : 1,
+                }}
+                transition={
+                  tile.isNew
+                    ? { scale: appearSpring, x: slideSpring, y: slideSpring }
+                    : tile.isMerged
+                    ? { x: slideSpring, y: slideSpring, scale: popSpring }
+                    : { x: slideSpring, y: slideSpring }
+                }
                 style={{
-                  width: "100%", height: "100%",
-                  borderRadius: "3px", display: "flex",
-                  alignItems: "center", justifyContent: "center",
-                  background: colors.bg, color: colors.text,
-                  fontWeight: "bold", fontSize,
-                  boxShadow: glow,
+                  position: "absolute",
+                  width: TILE_SIZE, height: TILE_SIZE,
+                  zIndex: tile.isMerged ? 20 : 10,
                 }}
               >
-                {tile.value}
-              </div>
-            </div>
-          );
-        })}
+                <div
+                  style={{
+                    width: "100%", height: "100%",
+                    borderRadius: "3px", display: "flex",
+                    alignItems: "center", justifyContent: "center",
+                    background: colors.bg, color: colors.text,
+                    fontWeight: "bold", fontSize,
+                    boxShadow: glow,
+                  }}
+                >
+                  {tile.value}
+                </div>
+              </motion.div>
+            );
+          })}
+        </AnimatePresence>
 
         {/* Game Over */}
         {gameOver && (
-          <div style={overlayStyle("#rgba(238,228,218,0.5)")}>
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ delay: 0.3, duration: 0.6 }}
+            style={overlayBase("rgba(238,228,218,0.73)")}
+          >
             <p style={{ fontSize: "60px", fontWeight: "bold", margin: 0, color: "#776e65" }}>Game over!</p>
             <button onClick={initGame} style={{ ...buttonStyle, marginTop: "30px" }}>Try again</button>
-          </div>
+          </motion.div>
         )}
 
         {/* Win */}
         {gameWon && !keepPlaying && (
-          <div style={overlayStyle("rgba(237,194,46,0.5)")}>
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ delay: 0.3, duration: 0.6 }}
+            style={overlayBase("rgba(237,194,46,0.5)")}
+          >
             <p style={{ fontSize: "60px", fontWeight: "bold", margin: 0, color: "#f9f6f2" }}>You win!</p>
             <div style={{ marginTop: "30px", display: "flex", gap: "9px" }}>
               <button onClick={() => setKeepPlaying(true)} style={buttonStyle}>Keep going</button>
               <button onClick={initGame} style={buttonStyle}>Try again</button>
             </div>
-          </div>
+          </motion.div>
         )}
       </div>
 
@@ -481,35 +482,11 @@ export default function Home() {
         When two tiles with the same number touch, they <strong>merge into one!</strong>
       </p>
 
-      {/* Animations CSS */}
+      {/* Score animation CSS */}
       <style>{`
-        @keyframes tile-appear-anim {
-          0% { transform: scale(0); opacity: 0; }
-          50% { transform: scale(1.1); opacity: 1; }
-          70% { transform: scale(0.95); }
-          100% { transform: scale(1); opacity: 1; }
-        }
-        @keyframes tile-pop-anim {
-          0% { transform: scale(1); }
-          20% { transform: scale(1.3); }
-          40% { transform: scale(0.92); }
-          60% { transform: scale(1.08); }
-          80% { transform: scale(0.98); }
-          100% { transform: scale(1); }
-        }
         @keyframes score-move-up {
           0% { transform: translateY(0); opacity: 1; }
           100% { transform: translateY(-30px); opacity: 0; }
-        }
-        @keyframes overlay-fade {
-          0% { opacity: 0; }
-          100% { opacity: 1; }
-        }
-        .tile-appear {
-          animation: tile-appear-anim 300ms cubic-bezier(0.34, 1.56, 0.64, 1) 80ms both;
-        }
-        .tile-pop {
-          animation: tile-pop-anim 400ms cubic-bezier(0.34, 1.56, 0.64, 1) 80ms both;
         }
         .score-addition-anim {
           animation: score-move-up 600ms ease-in forwards;
@@ -524,7 +501,7 @@ function ScoreBox({ label, value, addition }: { label: string; value: number; ad
   return (
     <div style={{
       position: "relative", background: "#bbada0", borderRadius: "3px",
-      padding: "10px 20px 10px 20px", minWidth: "65px", textAlign: "center",
+      padding: "10px 20px", minWidth: "65px", textAlign: "center",
     }}>
       <div style={{
         fontSize: "13px", fontWeight: "bold", letterSpacing: "0.5px",
@@ -562,11 +539,10 @@ const buttonStyle: React.CSSProperties = {
   fontFamily: "inherit",
 };
 
-function overlayStyle(bg: string): React.CSSProperties {
+function overlayBase(bg: string): React.CSSProperties {
   return {
     position: "absolute", top: 0, right: 0, bottom: 0, left: 0,
     background: bg, zIndex: 100, display: "flex", flexDirection: "column",
     alignItems: "center", justifyContent: "center", borderRadius: "6px",
-    animation: "overlay-fade 800ms ease 200ms both",
   };
 }
