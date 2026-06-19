@@ -349,12 +349,36 @@ export default function Home() {
     touchStart.current = null;
   };
 
+  // Responsive scaling: compute scale factor based on viewport width
+  const [scaleFactor, setScaleFactor] = useState(1);
+  useEffect(() => {
+    function computeScale() {
+      const vw = window.innerWidth;
+      const maxContentWidth = BOARD_SIZE + 40; // board + some margin
+      if (vw < maxContentWidth) {
+        setScaleFactor(Math.max(0.5, (vw - 20) / BOARD_SIZE));
+      } else {
+        setScaleFactor(1);
+      }
+    }
+    computeScale();
+    window.addEventListener("resize", computeScale);
+    return () => window.removeEventListener("resize", computeScale);
+  }, []);
+
   return (
     <div style={{
       margin: 0, padding: 0, background: "#faf8ef", color: "#776e65",
       fontFamily: '"Clear Sans", "Helvetica Neue", Arial, sans-serif',
       fontSize: "18px", minHeight: "100vh", display: "flex", flexDirection: "column",
-      alignItems: "center", paddingTop: "40px", paddingBottom: "40px",
+      alignItems: "center", justifyContent: "center",
+      overflow: "hidden",
+    }}>
+    <div style={{
+      transform: `scale(${scaleFactor})`,
+      transformOrigin: "top center",
+      display: "flex", flexDirection: "column", alignItems: "center",
+      paddingTop: "40px", paddingBottom: "40px",
     }}>
       {/* Header */}
       <div style={{ width: BOARD_SIZE, marginBottom: "10px" }}>
@@ -484,9 +508,10 @@ export default function Home() {
 
       {/* Instructions */}
       <p style={{ marginTop: "20px", color: "#776e65", textAlign: "center", maxWidth: BOARD_SIZE }}>
-        <strong>HOW TO PLAY:</strong> Use your <strong>arrow keys</strong> to move the tiles.
+        <strong>HOW TO PLAY:</strong> Use your <strong>arrow keys</strong> or <strong>swipe</strong> to move the tiles.
         When two tiles with the same number touch, they <strong>merge into one!</strong>
       </p>
+    </div>{/* end scaling wrapper */}
 
       {/* Score animation CSS */}
       <style>{`
