@@ -349,17 +349,19 @@ export default function Home() {
     touchStart.current = null;
   };
 
-  // Responsive scaling: compute scale factor based on viewport width
+  // Responsive scaling: fit both width and height of viewport, no scroll ever
   const [scaleFactor, setScaleFactor] = useState(1);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const CONTENT_WIDTH = BOARD_SIZE + 40;
+  const CONTENT_HEIGHT = 740; // approximate total content height (header + board + instructions + padding)
+
   useEffect(() => {
     function computeScale() {
       const vw = window.innerWidth;
-      const maxContentWidth = BOARD_SIZE + 40; // board + some margin
-      if (vw < maxContentWidth) {
-        setScaleFactor(Math.max(0.5, (vw - 20) / BOARD_SIZE));
-      } else {
-        setScaleFactor(1);
-      }
+      const vh = window.innerHeight;
+      const scaleX = vw < CONTENT_WIDTH ? (vw - 16) / BOARD_SIZE : 1;
+      const scaleY = vh < CONTENT_HEIGHT ? vh / CONTENT_HEIGHT : 1;
+      setScaleFactor(Math.min(scaleX, scaleY, 1));
     }
     computeScale();
     window.addEventListener("resize", computeScale);
@@ -370,15 +372,15 @@ export default function Home() {
     <div style={{
       margin: 0, padding: 0, background: "#faf8ef", color: "#776e65",
       fontFamily: '"Clear Sans", "Helvetica Neue", Arial, sans-serif',
-      fontSize: "18px", minHeight: "100vh", display: "flex", flexDirection: "column",
+      fontSize: "18px", height: "100vh", width: "100vw",
+      display: "flex", flexDirection: "column",
       alignItems: "center", justifyContent: "center",
-      overflow: "hidden",
+      overflow: "hidden", position: "fixed", top: 0, left: 0,
     }}>
-    <div style={{
+    <div ref={contentRef} style={{
       transform: `scale(${scaleFactor})`,
-      transformOrigin: "top center",
+      transformOrigin: "center center",
       display: "flex", flexDirection: "column", alignItems: "center",
-      paddingTop: "40px", paddingBottom: "40px",
     }}>
       {/* Header */}
       <div style={{ width: BOARD_SIZE, marginBottom: "10px" }}>
