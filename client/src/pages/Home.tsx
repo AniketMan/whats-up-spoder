@@ -235,7 +235,7 @@ function generateCity(
     const marvelChance = r();
     const availableMarvel = MARVEL_BUILDINGS.filter(m => !usedMarvel.has(m.name));
 
-    if (marvelChance < 0.08 && availableMarvel.length > 0) {
+    if (marvelChance < 0.18 && availableMarvel.length > 0) {
       const marvel = availableMarvel[Math.floor(r() * availableMarvel.length)];
       usedMarvel.add(marvel.name);
       const w = marvel.minW + r() * 40;
@@ -288,16 +288,33 @@ function generateCity(
 
     buildings.push(bld);
 
-    // Street props in the gap (constrained gap for swing reach)
+    // Street props: dense population along building frontage AND in gaps
     const gap = 20 + r() * Math.min(MAX_GAP - 20, 100);
 
-    if (r() < 0.6) streetProps.push({ x: x + bld.w + gap * 0.3, type: "lamp", color: "#ffdd88" });
-    if (r() < 0.2) streetProps.push({ x: x + bld.w + gap * 0.6, type: "hydrant", color: "#cc2222" });
-    if (r() < 0.15) streetProps.push({ x: x + bld.w + gap * 0.5, type: "trash", color: "#447744" });
-    if (r() < 0.35) streetProps.push({ x: x + bld.w * 0.5, type: "car", color: CAR_COLORS[Math.floor(r() * CAR_COLORS.length)] });
-    if (r() < 0.15) streetProps.push({ x: x + bld.w + gap * 0.4, type: "mailbox", color: "#2244aa" });
-    if (r() < 0.1) streetProps.push({ x: x + bld.w + gap * 0.7, type: "tree", color: "#225522" });
-    if (r() < 0.08) streetProps.push({ x: x + bld.w + gap * 0.5, type: "bench", color: "#664422" });
+    // Props along the building frontage (every ~40-60px)
+    const frontageStep = 40 + r() * 20;
+    for (let fp = x + 15; fp < x + bld.w - 15; fp += frontageStep) {
+      const roll = r();
+      if (roll < 0.4) streetProps.push({ x: fp, type: "lamp", color: "#ffdd88" });
+      else if (roll < 0.55) streetProps.push({ x: fp, type: "tree", color: "#225522" });
+      else if (roll < 0.65) streetProps.push({ x: fp, type: "trash", color: "#447744" });
+      else if (roll < 0.72) streetProps.push({ x: fp, type: "bench", color: "#664422" });
+      else if (roll < 0.78) streetProps.push({ x: fp, type: "hydrant", color: "#cc2222" });
+      else if (roll < 0.83) streetProps.push({ x: fp, type: "mailbox", color: "#2244aa" });
+    }
+
+    // Parked cars along curb (every ~80px on building frontage)
+    for (let cp = x + 30; cp < x + bld.w - 30; cp += 60 + r() * 40) {
+      if (r() < 0.6) streetProps.push({ x: cp, type: "car", color: CAR_COLORS[Math.floor(r() * CAR_COLORS.length)] });
+    }
+
+    // Props in the gap between buildings
+    if (r() < 0.8) streetProps.push({ x: x + bld.w + gap * 0.3, type: "lamp", color: "#ffdd88" });
+    if (r() < 0.4) streetProps.push({ x: x + bld.w + gap * 0.6, type: "hydrant", color: "#cc2222" });
+    if (r() < 0.35) streetProps.push({ x: x + bld.w + gap * 0.5, type: "trash", color: "#447744" });
+    if (r() < 0.3) streetProps.push({ x: x + bld.w + gap * 0.4, type: "mailbox", color: "#2244aa" });
+    if (r() < 0.25) streetProps.push({ x: x + bld.w + gap * 0.7, type: "tree", color: "#225522" });
+    if (r() < 0.2) streetProps.push({ x: x + bld.w + gap * 0.5, type: "bench", color: "#664422" });
 
     x += bld.w + gap;
   }
@@ -313,59 +330,99 @@ function drawDiagonalHatch(
   x: number, y: number, w: number, h: number,
   maxAlpha: number, spacing: number
 ) {
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(x, y, w, h);
-  ctx.clip();
-
+  // No clip rect -- lines fade smoothly via alpha gradient.
+  // Lines are darkest at the shadow origin (left edge) and fade to zero
+  // toward the right. Vertical edges also fade (top/bottom) so there's
+  // never a hard boundary.
   const diagLen = w + h;
   for (let i = 0; i < diagLen; i += spacing) {
-    // Fade: lines closer to left/top are darker, fade toward right/bottom
-    const progress = i / diagLen;
-    const alpha = maxAlpha * (1 - progress);
-    if (alpha < 0.02) continue;
+    // Horizontal progress: 0 at left edge (darkest), 1 at right edge (invisible)
+    const hProgress = i / diagLen;
+    // Core fade: strongest at origin, fading toward light side
+    const coreFade = 1 - hProgress;
+    // Edge softness: fade out near top and bottom boundaries
+    // Compute where this line intersects the region
+    const lineStartX = Math.max(x, x + i - h);
+    const lineEndX = Math.min(x + w, x + i);
+    if (lineStartX >= lineEndX) continue;
 
-    ctx.strokeStyle = `rgba(0,0,0,${alpha})`;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(x + i, y);
-    ctx.lineTo(x, y + i);
-    ctx.stroke();
+    // Draw the line in short segments with per-segment alpha for soft edges
+    const segCount = Math.max(1, Math.ceil((lineEndX - lineStartX) / 6));
+    const segLen = (lineEndX - lineStartX) / segCount;
+
+    for (let s = 0; s < segCount; s++) {
+      const sx = lineStartX + s * segLen;
+      const ex = sx + segLen;
+      const sy = y + (i - (sx - x));
+      const ey = y + (i - (ex - x));
+
+      // Vertical edge fade: how close to top/bottom boundary
+      const midY = (sy + ey) / 2;
+      const vertDist = Math.min(midY - y, y + h - midY);
+      const vertFade = Math.min(1, vertDist / (h * 0.15)); // soft 15% edge
+
+      // Horizontal edge fade: how close to right boundary
+      const midX = (sx + ex) / 2;
+      const horizDist = (x + w) - midX;
+      const horizFade = Math.min(1, horizDist / (w * 0.2)); // soft 20% right edge
+
+      const alpha = maxAlpha * coreFade * vertFade * horizFade;
+      if (alpha < 0.015) continue;
+
+      ctx.strokeStyle = `rgba(0,0,0,${alpha})`;
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+    }
   }
-  ctx.restore();
 }
 
-/** Ben-Day dots that shrink from highlight center outward */
+/** Ben-Day dots: largest at highlight center, smoothly shrinking to nothing at edges.
+ *  No hard clip boundary -- dots simply become radius 0 before reaching any edge. */
 function drawBenDayDots(
   ctx: CanvasRenderingContext2D,
   x: number, y: number, w: number, h: number,
   maxRadius: number, spacing: number, color: string
 ) {
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(x, y, w, h);
-  ctx.clip();
-
-  const cx = x + w * 0.75; // highlight center (right side = lit)
+  // Highlight center: upper-right quadrant (where light hits)
+  const cx = x + w * 0.7;
   const cy = y + h * 0.3;
-  const maxDist = Math.sqrt(w * w + h * h);
+  // Max distance from center to farthest corner
+  const maxDist = Math.sqrt(w * w + h * h) * 0.6;
 
-  for (let dy = 0; dy < h; dy += spacing) {
-    for (let dx = 0; dx < w; dx += spacing) {
+  for (let dy = -spacing; dy < h + spacing; dy += spacing) {
+    for (let dx = -spacing; dx < w + spacing; dx += spacing) {
       const px = x + dx;
       const py = y + dy;
-      const dist = Math.sqrt((px - cx) ** 2 + (py - cy) ** 2);
-      const progress = dist / maxDist;
-      const radius = maxRadius * (1 - progress * 1.2);
-      if (radius < 0.3) continue;
 
+      // Distance from highlight center determines dot size
+      const dist = Math.sqrt((px - cx) ** 2 + (py - cy) ** 2);
+      const distFade = 1 - (dist / maxDist);
+
+      // Edge proximity fade: dots shrink near all 4 edges
+      const edgeL = (px - x) / (w * 0.2);
+      const edgeR = ((x + w) - px) / (w * 0.2);
+      const edgeT = (py - y) / (h * 0.15);
+      const edgeB = ((y + h) - py) / (h * 0.15);
+      const edgeFade = Math.min(1, edgeL, edgeR, edgeT, edgeB);
+
+      const radius = maxRadius * Math.max(0, distFade) * Math.max(0, edgeFade);
+      if (radius < 0.2) continue;
+
+      // Alpha also fades with distance for extra softness
+      const alpha = Math.min(1, distFade * 1.2) * Math.max(0, edgeFade);
+      if (alpha < 0.05) continue;
+
+      ctx.globalAlpha = alpha;
       ctx.beginPath();
       ctx.arc(px, py, radius, 0, Math.PI * 2);
       ctx.fillStyle = color;
       ctx.fill();
     }
   }
-  ctx.restore();
+  ctx.globalAlpha = 1;
 }
 
 /** Multi-pass cel-shaded outline: shadow → fill → ink */
@@ -611,19 +668,22 @@ export default function Home() {
     const bx = b.x - camX;
     const by = groundY - b.h;
 
-    // ─── Multi-pass: Shadow layer ───
+    // ─── Multi-pass: Drop shadow (offset right+down = light from upper-left... 
+    //     Actually: light source is upper-RIGHT (moon). Shadow falls LEFT+DOWN.
     ctx.fillStyle = "rgba(0,0,0,0.2)";
-    ctx.fillRect(bx + 3, by + 3, b.w, b.h);
+    ctx.fillRect(bx - 3, by + 3, b.w, b.h);
 
     // ─── Fill ───
     ctx.fillStyle = b.color;
     ctx.fillRect(bx, by, b.w, b.h);
 
-    // ─── Diagonal hatching (shadow side - left 40%) ───
-    drawDiagonalHatch(ctx, bx, by, b.w * 0.4, b.h, 0.35, 5);
+    // ─── Diagonal hatching (shadow side = LEFT, where light doesn't reach) ───
+    // Hatching covers left 35% of building, fading toward center
+    drawDiagonalHatch(ctx, bx, by, b.w * 0.35, b.h, 0.4, 5);
 
-    // ─── Ben-Day dots (highlight side - right 40%) ───
-    drawBenDayDots(ctx, bx + b.w * 0.6, by, b.w * 0.4, b.h, 2.5, 8, "rgba(255,255,255,0.08)");
+    // ─── Ben-Day dots (highlight side = RIGHT, where moonlight hits) ───
+    // Dots are largest near upper-right corner, shrink to nothing toward center
+    drawBenDayDots(ctx, bx + b.w * 0.55, by, b.w * 0.45, b.h, 2.5, 8, "rgba(255,255,255,0.08)")
 
     // ─── Ink outline ───
     ctx.strokeStyle = "#000";
@@ -687,22 +747,83 @@ export default function Home() {
       ctx.shadowBlur = 0;
     }
 
-    // ─── Marvel building special features ───
+    // ─── Marvel building special features (prominent, unique) ───
     if (b.type === "marvel" && b.marvelName) {
-      // Large sign at top
-      ctx.font = "bold 11px monospace";
+      // Large illuminated sign at top (much bigger, glowing)
+      ctx.font = "bold 14px monospace";
       ctx.fillStyle = b.accentColor;
       ctx.shadowColor = b.accentColor;
-      ctx.shadowBlur = 12;
-      ctx.fillText(b.marvelName, bx + 10, by + 25);
+      ctx.shadowBlur = 18;
+      ctx.fillText(b.marvelName, bx + 10, by + 22);
+      ctx.fillText(b.marvelName, bx + 10, by + 22); // double-draw for glow intensity
       ctx.shadowBlur = 0;
 
-      // Accent stripe
+      // Accent border glow (top and bottom)
       ctx.fillStyle = b.accentColor;
-      ctx.globalAlpha = 0.3;
-      ctx.fillRect(bx, by, b.w, 4);
-      ctx.fillRect(bx, by + b.h - 4, b.w, 4);
+      ctx.globalAlpha = 0.5;
+      ctx.fillRect(bx, by, b.w, 3);
+      ctx.fillRect(bx, by + b.h - 3, b.w, 3);
       ctx.globalAlpha = 1;
+
+      // Vertical accent stripes on edges
+      ctx.fillStyle = b.accentColor;
+      ctx.globalAlpha = 0.2;
+      ctx.fillRect(bx, by, 3, b.h);
+      ctx.fillRect(bx + b.w - 3, by, 3, b.h);
+      ctx.globalAlpha = 1;
+
+      // Unique architectural detail per building
+      if (b.marvelName === "FISK TOWER") {
+        // Brutalist horizontal slabs
+        ctx.fillStyle = "rgba(139,115,85,0.15)";
+        for (let sl = by + 40; sl < by + b.h - 20; sl += 25) {
+          ctx.fillRect(bx, sl, b.w, 3);
+        }
+      } else if (b.marvelName === "OSCORP") {
+        // Green glow from top floors
+        const grd = ctx.createLinearGradient(bx, by, bx, by + b.h * 0.3);
+        grd.addColorStop(0, "rgba(51,204,102,0.15)");
+        grd.addColorStop(1, "rgba(51,204,102,0)");
+        ctx.fillStyle = grd;
+        ctx.fillRect(bx, by, b.w, b.h * 0.3);
+      } else if (b.marvelName === "DAILY BUGLE") {
+        // Globe/sphere on roof
+        ctx.fillStyle = "#ffcc00";
+        ctx.beginPath(); ctx.arc(bx + b.w / 2, by - 8, 6, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = "#000"; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(bx + b.w / 2, by - 8, 6, 0, Math.PI * 2); ctx.stroke();
+        // Horizontal line through globe
+        ctx.beginPath(); ctx.moveTo(bx + b.w / 2 - 6, by - 8); ctx.lineTo(bx + b.w / 2 + 6, by - 8); ctx.stroke();
+      } else if (b.marvelName === "STARK TOWER") {
+        // Arc reactor glow at top
+        const arcX = bx + b.w / 2, arcY = by + 40;
+        ctx.beginPath(); ctx.arc(arcX, arcY, 8, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(100,200,255,0.3)"; ctx.fill();
+        ctx.beginPath(); ctx.arc(arcX, arcY, 4, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(100,200,255,0.6)"; ctx.fill();
+        ctx.strokeStyle = "rgba(100,200,255,0.8)"; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(arcX, arcY, 8, 0, Math.PI * 2); ctx.stroke();
+      } else if (b.marvelName === "SANCTUM") {
+        // Circular window (Eye of Agamotto)
+        const eyeX = bx + b.w / 2, eyeY = by + 50;
+        ctx.strokeStyle = b.accentColor; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(eyeX, eyeY, 10, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.arc(eyeX, eyeY, 5, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = b.accentColor; ctx.globalAlpha = 0.3;
+        ctx.beginPath(); ctx.arc(eyeX, eyeY, 3, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = 1;
+      } else if (b.marvelName === "RAVENCROFT") {
+        // Gothic pointed arches at top
+        ctx.strokeStyle = b.accentColor; ctx.lineWidth = 1.5;
+        for (let gi = 0; gi < 3; gi++) {
+          const gx = bx + 15 + gi * (b.w - 30) / 3;
+          ctx.beginPath();
+          ctx.moveTo(gx, by + 30);
+          ctx.lineTo(gx + 10, by + 15);
+          ctx.lineTo(gx + 20, by + 30);
+          ctx.stroke();
+        }
+      }
     }
 
     // ─── Roof details ───
