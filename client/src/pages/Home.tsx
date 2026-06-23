@@ -1599,34 +1599,78 @@ export default function Home() {
       ctx.beginPath(); ctx.arc(0, 0, 22, 0, Math.PI * 2); ctx.fill();
     }
 
-    // Limb drawing with tapered width (thicker at joint origin, thinner at end)
+    // Limb drawing: tapered trapezoid segments (action-figure style)
     const drawLimb = (start: V2, joint: V2, end: V2, upperColor: string, lowerColor: string, upperW: number, lowerW: number) => {
+      // Helper: draw a tapered quad between two points
+      const drawSegment = (p1: V2, p2: V2, w1: number, w2: number, color: string, shadow?: boolean) => {
+        const dx = p2.x - p1.x;
+        const dy = p2.y - p1.y;
+        const len = Math.sqrt(dx * dx + dy * dy);
+        if (len < 0.1) return;
+        // Perpendicular unit vector
+        const nx = -dy / len;
+        const ny = dx / len;
+        const hw1 = w1 * 0.5;
+        const hw2 = w2 * 0.5;
+        const ox = shadow ? 1 : 0;
+        const oy = shadow ? 1 : 0;
+        ctx.beginPath();
+        ctx.moveTo(p1.x + nx * hw1 + ox, p1.y + ny * hw1 + oy);
+        ctx.lineTo(p2.x + nx * hw2 + ox, p2.y + ny * hw2 + oy);
+        ctx.lineTo(p2.x - nx * hw2 + ox, p2.y - ny * hw2 + oy);
+        ctx.lineTo(p1.x - nx * hw1 + ox, p1.y - ny * hw1 + oy);
+        ctx.closePath();
+        ctx.fillStyle = shadow ? "rgba(0,0,0,0.2)" : color;
+        ctx.fill();
+      };
+
       // Shadow pass
-      ctx.lineCap = "round"; ctx.lineJoin = "round";
-      ctx.strokeStyle = "rgba(0,0,0,0.25)";
-      ctx.lineWidth = upperW + 2;
-      ctx.beginPath(); ctx.moveTo(start.x + 1, start.y + 1); ctx.lineTo(joint.x + 1, joint.y + 1); ctx.stroke();
-      ctx.lineWidth = lowerW + 2;
-      ctx.beginPath(); ctx.moveTo(joint.x + 1, joint.y + 1); ctx.lineTo(end.x + 1, end.y + 1); ctx.stroke();
+      drawSegment(start, joint, upperW, lowerW * 0.9, "", true);
+      drawSegment(joint, end, lowerW * 0.9, lowerW * 0.7, "", true);
 
-      // Upper segment (thicker)
-      ctx.strokeStyle = upperColor;
-      ctx.lineWidth = upperW;
-      ctx.beginPath(); ctx.moveTo(start.x, start.y); ctx.lineTo(joint.x, joint.y); ctx.stroke();
+      // Upper segment (wider at origin, tapers toward joint)
+      drawSegment(start, joint, upperW, lowerW * 0.9, upperColor);
+      // Lower segment (tapers further toward end)
+      drawSegment(joint, end, lowerW * 0.9, lowerW * 0.7, lowerColor);
 
-      // Lower segment (thinner)
-      ctx.strokeStyle = lowerColor;
-      ctx.lineWidth = lowerW;
-      ctx.beginPath(); ctx.moveTo(joint.x, joint.y); ctx.lineTo(end.x, end.y); ctx.stroke();
-
-      // Joint circle (elbow/knee cap)
+      // Joint diamond (angular knee/elbow cap)
+      const jSize = upperW * 0.35;
       ctx.fillStyle = upperColor;
-      ctx.beginPath(); ctx.arc(joint.x, joint.y, upperW * 0.4, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(joint.x, joint.y - jSize);
+      ctx.lineTo(joint.x + jSize, joint.y);
+      ctx.lineTo(joint.x, joint.y + jSize);
+      ctx.lineTo(joint.x - jSize, joint.y);
+      ctx.closePath();
+      ctx.fill();
 
       // Ink outline
       ctx.strokeStyle = "#000";
       ctx.lineWidth = 0.8;
-      ctx.beginPath(); ctx.moveTo(start.x, start.y); ctx.lineTo(joint.x, joint.y); ctx.lineTo(end.x, end.y); ctx.stroke();
+      // Upper outline
+      const udx = joint.x - start.x, udy = joint.y - start.y;
+      const ulen = Math.sqrt(udx * udx + udy * udy) || 1;
+      const unx = -udy / ulen, uny = udx / ulen;
+      const uhw1 = upperW * 0.5, uhw2 = lowerW * 0.9 * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(start.x + unx * uhw1, start.y + uny * uhw1);
+      ctx.lineTo(joint.x + unx * uhw2, joint.y + uny * uhw2);
+      ctx.lineTo(joint.x - unx * uhw2, joint.y - uny * uhw2);
+      ctx.lineTo(start.x - unx * uhw1, start.y - uny * uhw1);
+      ctx.closePath();
+      ctx.stroke();
+      // Lower outline
+      const ldx = end.x - joint.x, ldy = end.y - joint.y;
+      const llen = Math.sqrt(ldx * ldx + ldy * ldy) || 1;
+      const lnx = -ldy / llen, lny = ldx / llen;
+      const lhw1 = lowerW * 0.9 * 0.5, lhw2 = lowerW * 0.7 * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(joint.x + lnx * lhw1, joint.y + lny * lhw1);
+      ctx.lineTo(end.x + lnx * lhw2, end.y + lny * lhw2);
+      ctx.lineTo(end.x - lnx * lhw2, end.y - lny * lhw2);
+      ctx.lineTo(joint.x - lnx * lhw1, joint.y - lny * lhw1);
+      ctx.closePath();
+      ctx.stroke();
     };
 
     // ─── Back legs (blue with darker blue lower) ───
@@ -1638,55 +1682,93 @@ export default function Home() {
     ctx.beginPath(); ctx.arc(rLeg.end.x, rLeg.end.y, 3, 0, Math.PI * 2); ctx.stroke();
     ctx.beginPath(); ctx.arc(lLeg.end.x, lLeg.end.y, 3, 0, Math.PI * 2); ctx.stroke();
 
-    // Feet (red boots) - oriented toward direction from knee to foot
-    const rFootAngle = Math.atan2(rLeg.end.y - rLeg.joint.y, rLeg.end.x - rLeg.joint.x);
-    const lFootAngle = Math.atan2(lLeg.end.y - lLeg.joint.y, lLeg.end.x - lLeg.joint.x);
-    ctx.fillStyle = "#cc0000";
-    ctx.beginPath(); ctx.ellipse(rLeg.end.x + Math.cos(rFootAngle) * 1, rLeg.end.y + Math.sin(rFootAngle) * 1, 4, 2.5, rFootAngle, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.ellipse(lLeg.end.x + Math.cos(lFootAngle) * 1, lLeg.end.y + Math.sin(lFootAngle) * 1, 4, 2.5, lFootAngle, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = "#000"; ctx.lineWidth = 0.8;
-    ctx.beginPath(); ctx.ellipse(rLeg.end.x + Math.cos(rFootAngle) * 1, rLeg.end.y + Math.sin(rFootAngle) * 1, 4, 2.5, rFootAngle, 0, Math.PI * 2); ctx.stroke();
-    ctx.beginPath(); ctx.ellipse(lLeg.end.x + Math.cos(lFootAngle) * 1, lLeg.end.y + Math.sin(lFootAngle) * 1, 4, 2.5, lFootAngle, 0, Math.PI * 2); ctx.stroke();
+    // Feet (red boots) - angular shape oriented toward knee-to-foot direction
+    const drawBoot = (foot: V2, knee: V2) => {
+      const angle = Math.atan2(foot.y - knee.y, foot.x - knee.x);
+      ctx.save();
+      ctx.translate(foot.x, foot.y);
+      ctx.rotate(angle);
+      // Angular boot shape: pointed toe, flat back
+      ctx.fillStyle = "#cc0000";
+      ctx.beginPath();
+      ctx.moveTo(-2, -2.5);  // back top
+      ctx.lineTo(4, -1.5);   // toe top
+      ctx.lineTo(5, 0);      // toe point
+      ctx.lineTo(4, 1.5);    // toe bottom
+      ctx.lineTo(-2, 2.5);   // back bottom
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = "#000"; ctx.lineWidth = 0.8;
+      ctx.stroke();
+      ctx.restore();
+    };
+    drawBoot(rLeg.end, rLeg.joint);
+    drawBoot(lLeg.end, lLeg.joint);
 
-    // ─── Torso (red with spider emblem) ───
+    // ─── Torso (trapezoidal: wide shoulders, narrow waist) ───
     ctx.save();
+    // Torso path: shoulders at -8, waist at -5 width, with slight curve
+    const torsoPath = () => {
+      ctx.beginPath();
+      ctx.moveTo(-7, -9);   // left shoulder
+      ctx.lineTo(7, -9);    // right shoulder
+      ctx.lineTo(7.5, -6);  // right upper chest
+      ctx.lineTo(6, 2);     // right ribs
+      ctx.lineTo(5, 9);     // right hip
+      ctx.lineTo(-5, 9);    // left hip
+      ctx.lineTo(-6, 2);    // left ribs
+      ctx.lineTo(-7.5, -6); // left upper chest
+      ctx.closePath();
+    };
     // Shadow
+    ctx.save();
+    ctx.translate(1, 1);
+    torsoPath();
     ctx.fillStyle = "rgba(0,0,0,0.2)";
-    ctx.beginPath(); ctx.ellipse(1.5, 1.5, 6.5, 11, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fill();
+    ctx.restore();
     // Main fill
+    torsoPath();
     ctx.fillStyle = "#cc0000";
-    ctx.beginPath(); ctx.ellipse(0, 0, 6.5, 11, 0, 0, Math.PI * 2); ctx.fill();
-    // Blue side panels (under arms)
+    ctx.fill();
+    // Blue side panels (angular strips along sides)
     ctx.fillStyle = "#1a3a8a";
     ctx.beginPath();
-    ctx.ellipse(-5.5, 0, 2, 8, 0.1, 0, Math.PI * 2); ctx.fill();
+    ctx.moveTo(-7, -9); ctx.lineTo(-7.5, -6); ctx.lineTo(-6, 2); ctx.lineTo(-5, 9);
+    ctx.lineTo(-4, 9); ctx.lineTo(-5, 2); ctx.lineTo(-6, -6); ctx.lineTo(-5.5, -9);
+    ctx.closePath(); ctx.fill();
     ctx.beginPath();
-    ctx.ellipse(5.5, 0, 2, 8, -0.1, 0, Math.PI * 2); ctx.fill();
+    ctx.moveTo(7, -9); ctx.lineTo(7.5, -6); ctx.lineTo(6, 2); ctx.lineTo(5, 9);
+    ctx.lineTo(4, 9); ctx.lineTo(5, 2); ctx.lineTo(6, -6); ctx.lineTo(5.5, -9);
+    ctx.closePath(); ctx.fill();
+    // Clip detail rendering to torso shape
+    ctx.save();
+    torsoPath();
+    ctx.clip();
     // Diagonal hatching on shadow side
-    drawDiagonalHatch(ctx, -6.5, -11, 6, 22, 0.3, 2.5);
+    drawDiagonalHatch(ctx, -7.5, -9, 7, 18, 0.3, 2.5);
     // Ben-Day dots on highlight
-    drawBenDayDots(ctx, 0, -11, 6.5, 22, 0.8, 3, "rgba(255,100,100,0.1)");
+    drawBenDayDots(ctx, 0, -9, 7.5, 18, 0.8, 3, "rgba(255,100,100,0.1)");
     // Web pattern (horizontal rings + vertical radials)
     ctx.strokeStyle = "rgba(0,0,0,0.4)";
     ctx.lineWidth = 0.35;
-    for (let i = -10; i <= 10; i += 3) {
-      ctx.beginPath(); ctx.moveTo(-6, i); ctx.lineTo(6, i); ctx.stroke();
+    for (let i = -9; i <= 9; i += 3) {
+      ctx.beginPath(); ctx.moveTo(-7, i); ctx.lineTo(7, i); ctx.stroke();
     }
     // Vertical center line
-    ctx.beginPath(); ctx.moveTo(0, -11); ctx.lineTo(0, 11); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, -9); ctx.lineTo(0, 9); ctx.stroke();
     // Diagonal radials from center
-    ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(-5, -10); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(5, -10); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(-5.5, 6); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(5.5, 6); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(-6, -9); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(6, -9); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(-5, 7); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(5, 7); ctx.stroke();
+    ctx.restore(); // end clip
 
     // Spider emblem (center chest)
     ctx.fillStyle = "#000";
     ctx.beginPath();
-    // Body
     ctx.ellipse(0, -1, 1.2, 2.5, 0, 0, Math.PI * 2);
     ctx.fill();
-    // Legs (4 per side, radiating out)
     ctx.strokeStyle = "#000"; ctx.lineWidth = 0.6;
     ctx.beginPath();
     ctx.moveTo(-1, -2); ctx.lineTo(-3.5, -4);
@@ -1701,22 +1783,35 @@ export default function Home() {
 
     // Ink outline
     ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.ellipse(0, 0, 6.5, 11, 0, 0, Math.PI * 2); ctx.stroke();
+    torsoPath();
+    ctx.stroke();
     ctx.restore();
 
     // ─── Arms (web-holding arm drawn LAST so it's in front) ───
     const drawArmWithGlove = (shoulder: V2, arm: { joint: V2; end: V2 }) => {
       drawLimb(shoulder, arm.joint, arm.end, "#cc0000", "#cc0000", 3.5, 3);
-      // Glove
+      // Glove (angular fist shape oriented along forearm)
+      const handAngle = Math.atan2(arm.end.y - arm.joint.y, arm.end.x - arm.joint.x);
+      ctx.save();
+      ctx.translate(arm.end.x, arm.end.y);
+      ctx.rotate(handAngle);
       ctx.fillStyle = "#cc0000";
-      ctx.beginPath(); ctx.arc(arm.end.x, arm.end.y, 2.5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(-2, -2.2);
+      ctx.lineTo(2.5, -1.8);
+      ctx.lineTo(3, 0);
+      ctx.lineTo(2.5, 1.8);
+      ctx.lineTo(-2, 2.2);
+      ctx.closePath();
+      ctx.fill();
       ctx.strokeStyle = "#000"; ctx.lineWidth = 0.7;
-      ctx.beginPath(); ctx.arc(arm.end.x, arm.end.y, 2.5, 0, Math.PI * 2); ctx.stroke();
-      // Web-shooter detail
+      ctx.stroke();
+      // Web-shooter band
       ctx.strokeStyle = "#333"; ctx.lineWidth = 0.5;
       ctx.beginPath();
-      ctx.moveTo(arm.end.x - 2, arm.end.y); ctx.lineTo(arm.end.x + 2, arm.end.y);
+      ctx.moveTo(-1, -2); ctx.lineTo(-1, 2);
       ctx.stroke();
+      ctx.restore();
     };
 
     // Determine which arm is the "web arm" (should be drawn on top/in front)
@@ -1737,33 +1832,56 @@ export default function Home() {
       drawArmWithGlove(rShoulder, rArm);
     }
 
-    // ─── Head (detailed mask) ───
+    // --- Head (angular egg shape: taller, slight point at crown) ---
     ctx.save();
+    const headCX = 0, headCY = -14;
+    // Head path: egg/angular shape - wider at jaw, narrower at crown
+    const headPath = () => {
+      ctx.beginPath();
+      ctx.moveTo(headCX, headCY - 7.5);       // crown point
+      ctx.bezierCurveTo(headCX + 3, headCY - 7, headCX + 5.5, headCY - 4, headCX + 5.5, headCY - 1); // right upper
+      ctx.bezierCurveTo(headCX + 5.5, headCY + 2, headCX + 4.5, headCY + 5, headCX + 3, headCY + 6); // right jaw
+      ctx.lineTo(headCX - 3, headCY + 6);     // chin
+      ctx.bezierCurveTo(headCX - 4.5, headCY + 5, headCX - 5.5, headCY + 2, headCX - 5.5, headCY - 1); // left jaw
+      ctx.bezierCurveTo(headCX - 5.5, headCY - 4, headCX - 3, headCY - 7, headCX, headCY - 7.5); // left upper
+      ctx.closePath();
+    };
     // Shadow
+    ctx.save();
+    ctx.translate(1.5, 0.5);
+    headPath();
     ctx.fillStyle = "rgba(0,0,0,0.2)";
-    ctx.beginPath(); ctx.ellipse(1.5, -13.5, 5.5, 6.5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fill();
+    ctx.restore();
     // Fill
+    headPath();
     ctx.fillStyle = "#cc0000";
-    ctx.beginPath(); ctx.ellipse(0, -14, 5.5, 6.5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fill();
+    // Clip details to head shape
+    ctx.save();
+    headPath();
+    ctx.clip();
     // Hatching on left side of head
-    drawDiagonalHatch(ctx, -5.5, -20.5, 5, 13, 0.25, 2);
+    drawDiagonalHatch(ctx, -5.5, headCY - 7.5, 5, 14, 0.25, 2);
     // Web pattern (radial lines from between eyes)
     ctx.strokeStyle = "rgba(0,0,0,0.4)";
     ctx.lineWidth = 0.35;
-    const eyeCenter = -14;
+    const eyeCenter = headCY;
     for (let a = 0; a < Math.PI * 2; a += 0.35) {
       ctx.beginPath();
-      ctx.moveTo(0, eyeCenter);
-      ctx.lineTo(Math.cos(a) * 5.5, eyeCenter + Math.sin(a) * 6.5);
+      ctx.moveTo(headCX, eyeCenter);
+      ctx.lineTo(headCX + Math.cos(a) * 6, eyeCenter + Math.sin(a) * 7.5);
       ctx.stroke();
     }
     // Concentric web rings
-    for (let r = 1.8; r <= 5; r += 1.5) {
-      ctx.beginPath(); ctx.ellipse(0, eyeCenter, r, r * 1.18, 0, 0, Math.PI * 2); ctx.stroke();
+    for (let r = 2; r <= 5.5; r += 1.5) {
+      ctx.beginPath(); ctx.ellipse(headCX, eyeCenter, r, r * 1.25, 0, 0, Math.PI * 2); ctx.stroke();
     }
+    ctx.restore(); // end clip
     // Ink outline
     ctx.strokeStyle = "#000"; ctx.lineWidth = 1.8;
-    ctx.beginPath(); ctx.ellipse(0, -14, 5.5, 6.5, 0, 0, Math.PI * 2); ctx.stroke();
+    headPath();
+    ctx.stroke();
 
     // Eyes (large Ditko angular lenses with black border)
     // Left eye

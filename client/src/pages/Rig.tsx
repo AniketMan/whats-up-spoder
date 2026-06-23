@@ -287,32 +287,62 @@ export default function Rig() {
     const rLeg = solveIK2Bone(rHip, rLegTarget, thigh, shin, -1);
     const lLeg = solveIK2Bone(lHip, lLegTarget, thigh, shin, -1);
 
-    // ─── SKIN: Exact copy of game's drawSpidey rendering ───
+    // --- SKIN: Angular action-figure rendering (matches game) ---
     if (showSkin) {
-      // Limb drawing helper (same as game)
+      // Tapered trapezoid limb segments
       const drawLimb = (start: V2, joint: V2, end: V2, upperColor: string, lowerColor: string, upperW: number, lowerW: number) => {
-        ctx.lineCap = "round"; ctx.lineJoin = "round";
-        // Shadow
-        ctx.strokeStyle = "rgba(0,0,0,0.25)";
-        ctx.lineWidth = upperW + 2;
-        ctx.beginPath(); ctx.moveTo(start.x + 1, start.y + 1); ctx.lineTo(joint.x + 1, joint.y + 1); ctx.stroke();
-        ctx.lineWidth = lowerW + 2;
-        ctx.beginPath(); ctx.moveTo(joint.x + 1, joint.y + 1); ctx.lineTo(end.x + 1, end.y + 1); ctx.stroke();
-        // Upper segment
-        ctx.strokeStyle = upperColor;
-        ctx.lineWidth = upperW;
-        ctx.beginPath(); ctx.moveTo(start.x, start.y); ctx.lineTo(joint.x, joint.y); ctx.stroke();
-        // Lower segment
-        ctx.strokeStyle = lowerColor;
-        ctx.lineWidth = lowerW;
-        ctx.beginPath(); ctx.moveTo(joint.x, joint.y); ctx.lineTo(end.x, end.y); ctx.stroke();
-        // Joint circle
+        const drawSegment = (p1: V2, p2: V2, w1: number, w2: number, color: string, shadow?: boolean) => {
+          const dx = p2.x - p1.x;
+          const dy = p2.y - p1.y;
+          const len = Math.sqrt(dx * dx + dy * dy);
+          if (len < 0.1) return;
+          const nx = -dy / len, ny = dx / len;
+          const hw1 = w1 * 0.5, hw2 = w2 * 0.5;
+          const ox = shadow ? 1 : 0, oy = shadow ? 1 : 0;
+          ctx.beginPath();
+          ctx.moveTo(p1.x + nx * hw1 + ox, p1.y + ny * hw1 + oy);
+          ctx.lineTo(p2.x + nx * hw2 + ox, p2.y + ny * hw2 + oy);
+          ctx.lineTo(p2.x - nx * hw2 + ox, p2.y - ny * hw2 + oy);
+          ctx.lineTo(p1.x - nx * hw1 + ox, p1.y - ny * hw1 + oy);
+          ctx.closePath();
+          ctx.fillStyle = shadow ? "rgba(0,0,0,0.2)" : color;
+          ctx.fill();
+        };
+        drawSegment(start, joint, upperW, lowerW * 0.9, "", true);
+        drawSegment(joint, end, lowerW * 0.9, lowerW * 0.7, "", true);
+        drawSegment(start, joint, upperW, lowerW * 0.9, upperColor);
+        drawSegment(joint, end, lowerW * 0.9, lowerW * 0.7, lowerColor);
+        // Joint diamond
+        const jSize = upperW * 0.35;
         ctx.fillStyle = upperColor;
-        ctx.beginPath(); ctx.arc(joint.x, joint.y, upperW * 0.4, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(joint.x, joint.y - jSize);
+        ctx.lineTo(joint.x + jSize, joint.y);
+        ctx.lineTo(joint.x, joint.y + jSize);
+        ctx.lineTo(joint.x - jSize, joint.y);
+        ctx.closePath(); ctx.fill();
         // Ink outline
-        ctx.strokeStyle = "#000";
-        ctx.lineWidth = 0.8;
-        ctx.beginPath(); ctx.moveTo(start.x, start.y); ctx.lineTo(joint.x, joint.y); ctx.lineTo(end.x, end.y); ctx.stroke();
+        ctx.strokeStyle = "#000"; ctx.lineWidth = 0.8;
+        const udx = joint.x - start.x, udy = joint.y - start.y;
+        const ulen = Math.sqrt(udx * udx + udy * udy) || 1;
+        const unx = -udy / ulen, uny = udx / ulen;
+        const uhw1 = upperW * 0.5, uhw2 = lowerW * 0.9 * 0.5;
+        ctx.beginPath();
+        ctx.moveTo(start.x + unx * uhw1, start.y + uny * uhw1);
+        ctx.lineTo(joint.x + unx * uhw2, joint.y + uny * uhw2);
+        ctx.lineTo(joint.x - unx * uhw2, joint.y - uny * uhw2);
+        ctx.lineTo(start.x - unx * uhw1, start.y - uny * uhw1);
+        ctx.closePath(); ctx.stroke();
+        const ldx = end.x - joint.x, ldy = end.y - joint.y;
+        const llen = Math.sqrt(ldx * ldx + ldy * ldy) || 1;
+        const lnx = -ldy / llen, lny = ldx / llen;
+        const lhw1 = lowerW * 0.9 * 0.5, lhw2 = lowerW * 0.7 * 0.5;
+        ctx.beginPath();
+        ctx.moveTo(joint.x + lnx * lhw1, joint.y + lny * lhw1);
+        ctx.lineTo(end.x + lnx * lhw2, end.y + lny * lhw2);
+        ctx.lineTo(end.x - lnx * lhw2, end.y - lny * lhw2);
+        ctx.lineTo(joint.x - lnx * lhw1, joint.y - lny * lhw1);
+        ctx.closePath(); ctx.stroke();
       };
 
       // Back legs (blue)
@@ -324,40 +354,56 @@ export default function Rig() {
       ctx.beginPath(); ctx.arc(rLeg.end.x, rLeg.end.y, 3, 0, Math.PI * 2); ctx.stroke();
       ctx.beginPath(); ctx.arc(lLeg.end.x, lLeg.end.y, 3, 0, Math.PI * 2); ctx.stroke();
 
-      // Feet (red boots) - oriented toward direction from knee to foot
-      const rFootAngle = Math.atan2(rLeg.end.y - rLeg.joint.y, rLeg.end.x - rLeg.joint.x);
-      const lFootAngle = Math.atan2(lLeg.end.y - lLeg.joint.y, lLeg.end.x - lLeg.joint.x);
-      ctx.fillStyle = "#cc0000";
-      ctx.beginPath(); ctx.ellipse(rLeg.end.x + Math.cos(rFootAngle), rLeg.end.y + Math.sin(rFootAngle), 4, 2.5, rFootAngle, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.ellipse(lLeg.end.x + Math.cos(lFootAngle), lLeg.end.y + Math.sin(lFootAngle), 4, 2.5, lFootAngle, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = "#000"; ctx.lineWidth = 0.8;
-      ctx.beginPath(); ctx.ellipse(rLeg.end.x + Math.cos(rFootAngle), rLeg.end.y + Math.sin(rFootAngle), 4, 2.5, rFootAngle, 0, Math.PI * 2); ctx.stroke();
-      ctx.beginPath(); ctx.ellipse(lLeg.end.x + Math.cos(lFootAngle), lLeg.end.y + Math.sin(lFootAngle), 4, 2.5, lFootAngle, 0, Math.PI * 2); ctx.stroke();
+      // Feet (angular boots oriented toward knee-to-foot direction)
+      const drawBoot = (foot: V2, knee: V2) => {
+        const angle = Math.atan2(foot.y - knee.y, foot.x - knee.x);
+        ctx.save();
+        ctx.translate(foot.x, foot.y);
+        ctx.rotate(angle);
+        ctx.fillStyle = "#cc0000";
+        ctx.beginPath();
+        ctx.moveTo(-2, -2.5); ctx.lineTo(4, -1.5); ctx.lineTo(5, 0);
+        ctx.lineTo(4, 1.5); ctx.lineTo(-2, 2.5);
+        ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = "#000"; ctx.lineWidth = 0.8;
+        ctx.stroke();
+        ctx.restore();
+      };
+      drawBoot(rLeg.end, rLeg.joint);
+      drawBoot(lLeg.end, lLeg.joint);
 
-      // Torso
+      // Torso (trapezoidal)
       ctx.save();
-      ctx.fillStyle = "rgba(0,0,0,0.2)";
-      ctx.beginPath(); ctx.ellipse(1.5, 1.5, 6.5, 11, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "#cc0000";
-      ctx.beginPath(); ctx.ellipse(0, 0, 6.5, 11, 0, 0, Math.PI * 2); ctx.fill();
+      const torsoPath = () => {
+        ctx.beginPath();
+        ctx.moveTo(-7, -9); ctx.lineTo(7, -9); ctx.lineTo(7.5, -6);
+        ctx.lineTo(6, 2); ctx.lineTo(5, 9); ctx.lineTo(-5, 9);
+        ctx.lineTo(-6, 2); ctx.lineTo(-7.5, -6); ctx.closePath();
+      };
+      ctx.save(); ctx.translate(1, 1); torsoPath(); ctx.fillStyle = "rgba(0,0,0,0.2)"; ctx.fill(); ctx.restore();
+      torsoPath(); ctx.fillStyle = "#cc0000"; ctx.fill();
       // Blue side panels
       ctx.fillStyle = "#1a3a8a";
-      ctx.beginPath(); ctx.ellipse(-5.5, 0, 2, 8, 0.1, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.ellipse(5.5, 0, 2, 8, -0.1, 0, Math.PI * 2); ctx.fill();
-      // Hatching + dots
-      drawDiagonalHatch(ctx, -6.5, -11, 6, 22, 0.3, 2.5);
-      drawBenDayDots(ctx, 0, -11, 6.5, 22, 0.8, 3, "rgba(255,100,100,0.1)");
-      // Web pattern
-      ctx.strokeStyle = "rgba(0,0,0,0.4)";
-      ctx.lineWidth = 0.35;
-      for (let i = -10; i <= 10; i += 3) {
-        ctx.beginPath(); ctx.moveTo(-6, i); ctx.lineTo(6, i); ctx.stroke();
-      }
-      ctx.beginPath(); ctx.moveTo(0, -11); ctx.lineTo(0, 11); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(-5, -10); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(5, -10); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(-5.5, 6); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(5.5, 6); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-7, -9); ctx.lineTo(-7.5, -6); ctx.lineTo(-6, 2); ctx.lineTo(-5, 9);
+      ctx.lineTo(-4, 9); ctx.lineTo(-5, 2); ctx.lineTo(-6, -6); ctx.lineTo(-5.5, -9);
+      ctx.closePath(); ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(7, -9); ctx.lineTo(7.5, -6); ctx.lineTo(6, 2); ctx.lineTo(5, 9);
+      ctx.lineTo(4, 9); ctx.lineTo(5, 2); ctx.lineTo(6, -6); ctx.lineTo(5.5, -9);
+      ctx.closePath(); ctx.fill();
+      // Clip details to torso
+      ctx.save(); torsoPath(); ctx.clip();
+      drawDiagonalHatch(ctx, -7.5, -9, 7, 18, 0.3, 2.5);
+      drawBenDayDots(ctx, 0, -9, 7.5, 18, 0.8, 3, "rgba(255,100,100,0.1)");
+      ctx.strokeStyle = "rgba(0,0,0,0.4)"; ctx.lineWidth = 0.35;
+      for (let i = -9; i <= 9; i += 3) { ctx.beginPath(); ctx.moveTo(-7, i); ctx.lineTo(7, i); ctx.stroke(); }
+      ctx.beginPath(); ctx.moveTo(0, -9); ctx.lineTo(0, 9); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(-6, -9); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(6, -9); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(-5, 7); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(5, 7); ctx.stroke();
+      ctx.restore();
       // Spider emblem
       ctx.fillStyle = "#000";
       ctx.beginPath(); ctx.ellipse(0, -1, 1.2, 2.5, 0, 0, Math.PI * 2); ctx.fill();
@@ -374,46 +420,57 @@ export default function Rig() {
       ctx.stroke();
       // Torso outline
       ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.ellipse(0, 0, 6.5, 11, 0, 0, Math.PI * 2); ctx.stroke();
+      torsoPath(); ctx.stroke();
       ctx.restore();
 
-      // Arms with gloves
+      // Arms with angular gloves
       const drawArmWithGlove = (shoulder: V2, arm: { joint: V2; end: V2 }) => {
         drawLimb(shoulder, arm.joint, arm.end, "#cc0000", "#cc0000", 3.5, 3);
+        const handAngle = Math.atan2(arm.end.y - arm.joint.y, arm.end.x - arm.joint.x);
+        ctx.save();
+        ctx.translate(arm.end.x, arm.end.y);
+        ctx.rotate(handAngle);
         ctx.fillStyle = "#cc0000";
-        ctx.beginPath(); ctx.arc(arm.end.x, arm.end.y, 2.5, 0, Math.PI * 2); ctx.fill();
-        ctx.strokeStyle = "#000"; ctx.lineWidth = 0.7;
-        ctx.beginPath(); ctx.arc(arm.end.x, arm.end.y, 2.5, 0, Math.PI * 2); ctx.stroke();
-        ctx.strokeStyle = "#333"; ctx.lineWidth = 0.5;
         ctx.beginPath();
-        ctx.moveTo(arm.end.x - 2, arm.end.y); ctx.lineTo(arm.end.x + 2, arm.end.y);
-        ctx.stroke();
+        ctx.moveTo(-2, -2.2); ctx.lineTo(2.5, -1.8); ctx.lineTo(3, 0);
+        ctx.lineTo(2.5, 1.8); ctx.lineTo(-2, 2.2);
+        ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = "#000"; ctx.lineWidth = 0.7; ctx.stroke();
+        ctx.strokeStyle = "#333"; ctx.lineWidth = 0.5;
+        ctx.beginPath(); ctx.moveTo(-1, -2); ctx.lineTo(-1, 2); ctx.stroke();
+        ctx.restore();
       };
       drawArmWithGlove(lShoulder, lArm);
       drawArmWithGlove(rShoulder, rArm);
 
-      // Head
+      // Head (angular egg shape)
       ctx.save();
-      ctx.fillStyle = "rgba(0,0,0,0.2)";
-      ctx.beginPath(); ctx.ellipse(1.5, -13.5, 5.5, 6.5, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "#cc0000";
-      ctx.beginPath(); ctx.ellipse(0, -14, 5.5, 6.5, 0, 0, Math.PI * 2); ctx.fill();
-      drawDiagonalHatch(ctx, -5.5, -20.5, 5, 13, 0.25, 2);
-      // Web pattern on head
-      ctx.strokeStyle = "rgba(0,0,0,0.4)";
-      ctx.lineWidth = 0.35;
-      const eyeCenter = -14;
-      for (let a = 0; a < Math.PI * 2; a += 0.35) {
+      const headCX = 0, headCY = -14;
+      const headPath = () => {
         ctx.beginPath();
-        ctx.moveTo(0, eyeCenter);
-        ctx.lineTo(Math.cos(a) * 5.5, eyeCenter + Math.sin(a) * 6.5);
-        ctx.stroke();
+        ctx.moveTo(headCX, headCY - 7.5);
+        ctx.bezierCurveTo(headCX + 3, headCY - 7, headCX + 5.5, headCY - 4, headCX + 5.5, headCY - 1);
+        ctx.bezierCurveTo(headCX + 5.5, headCY + 2, headCX + 4.5, headCY + 5, headCX + 3, headCY + 6);
+        ctx.lineTo(headCX - 3, headCY + 6);
+        ctx.bezierCurveTo(headCX - 4.5, headCY + 5, headCX - 5.5, headCY + 2, headCX - 5.5, headCY - 1);
+        ctx.bezierCurveTo(headCX - 5.5, headCY - 4, headCX - 3, headCY - 7, headCX, headCY - 7.5);
+        ctx.closePath();
+      };
+      ctx.save(); ctx.translate(1.5, 0.5); headPath(); ctx.fillStyle = "rgba(0,0,0,0.2)"; ctx.fill(); ctx.restore();
+      headPath(); ctx.fillStyle = "#cc0000"; ctx.fill();
+      ctx.save(); headPath(); ctx.clip();
+      drawDiagonalHatch(ctx, -5.5, headCY - 7.5, 5, 14, 0.25, 2);
+      ctx.strokeStyle = "rgba(0,0,0,0.4)"; ctx.lineWidth = 0.35;
+      const eyeCenter = headCY;
+      for (let a = 0; a < Math.PI * 2; a += 0.35) {
+        ctx.beginPath(); ctx.moveTo(headCX, eyeCenter);
+        ctx.lineTo(headCX + Math.cos(a) * 6, eyeCenter + Math.sin(a) * 7.5); ctx.stroke();
       }
-      for (let r = 1.8; r <= 5; r += 1.5) {
-        ctx.beginPath(); ctx.ellipse(0, eyeCenter, r, r * 1.18, 0, 0, Math.PI * 2); ctx.stroke();
+      for (let r = 2; r <= 5.5; r += 1.5) {
+        ctx.beginPath(); ctx.ellipse(headCX, eyeCenter, r, r * 1.25, 0, 0, Math.PI * 2); ctx.stroke();
       }
-      ctx.strokeStyle = "#000"; ctx.lineWidth = 1.8;
-      ctx.beginPath(); ctx.ellipse(0, -14, 5.5, 6.5, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+      ctx.strokeStyle = "#000"; ctx.lineWidth = 1.8; headPath(); ctx.stroke();
       // Eyes (Ditko angular lenses)
       ctx.fillStyle = "#ffffff";
       ctx.beginPath();
