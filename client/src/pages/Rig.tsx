@@ -3,13 +3,14 @@ import { useEffect, useRef, useState, useCallback } from "react";
 /**
  * Character Rig Inspector
  * 
- * Standalone page showing Spider-Man with visible IK skeleton.
- * Controls for pose, limb lengths, bend directions, and scale.
- * Useful for tweaking the character without playing the game.
+ * Uses the EXACT same character rendering as the game (drawSpidey).
+ * IK targets are draggable via pointer events (works on desktop and touch).
+ * Presets show key poses from gameplay.
  */
 
 interface V2 { x: number; y: number; }
 
+// Same IK solver as the game (Home.tsx)
 function solveIK2Bone(
   origin: V2, target: V2, bone1Len: number, bone2Len: number, bendDir: number
 ): { joint: V2; end: V2 } {
@@ -32,12 +33,92 @@ function solveIK2Bone(
   cosA = Math.max(-1, Math.min(1, cosA));
   const jointAngle = angle + bendDir * Math.acos(cosA);
 
-  const joint = {
+  const joint: V2 = {
     x: origin.x + Math.cos(jointAngle) * bone1Len,
     y: origin.y + Math.sin(jointAngle) * bone1Len,
   };
-  const end = { x: tx, y: ty };
-  return { joint, end };
+  return { joint, end: { x: tx, y: ty } };
+}
+
+// Same hatching as game
+function drawDiagonalHatch(
+  ctx: CanvasRenderingContext2D,
+  x: number, y: number, w: number, h: number,
+  maxAlpha: number, spacing: number
+) {
+  const diagLen = w + h;
+  for (let i = 0; i < diagLen; i += spacing) {
+    const hProgress = i / diagLen;
+    const coreFade = 1 - hProgress;
+    const lineStartX = Math.max(x, x + i - h);
+    const lineEndX = Math.min(x + w, x + i);
+    if (lineStartX >= lineEndX) continue;
+
+    const segCount = Math.max(1, Math.ceil((lineEndX - lineStartX) / 6));
+    const segLen = (lineEndX - lineStartX) / segCount;
+
+    for (let s = 0; s < segCount; s++) {
+      const sx = lineStartX + s * segLen;
+      const ex = sx + segLen;
+      const sy = y + (i - (sx - x));
+      const ey = y + (i - (ex - x));
+      if (sy < y || ey < y || sy > y + h || ey > y + h) continue;
+
+      const midY = (sy + ey) / 2;
+      const vertDist = Math.min(midY - y, y + h - midY);
+      const vertFade = Math.min(1, vertDist / (h * 0.15));
+      const midX = (sx + ex) / 2;
+      const horizDist = (x + w) - midX;
+      const horizFade = Math.min(1, horizDist / (w * 0.2));
+
+      const alpha = maxAlpha * coreFade * vertFade * horizFade;
+      if (alpha < 0.015) continue;
+
+      ctx.strokeStyle = `rgba(0,0,0,${alpha})`;
+      ctx.lineWidth = 0.8;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+    }
+  }
+}
+
+// Same Ben-Day dots as game
+function drawBenDayDots(
+  ctx: CanvasRenderingContext2D,
+  x: number, y: number, w: number, h: number,
+  maxRadius: number, spacing: number, color: string
+) {
+  const cx = x + w * 0.7;
+  const cy = y + h * 0.3;
+  const maxDist = Math.sqrt(w * w + h * h) * 0.6;
+
+  for (let dy = 0; dy < h; dy += spacing) {
+    for (let dx = 0; dx < w; dx += spacing) {
+      const px = x + dx;
+      const py = y + dy;
+      const dist = Math.sqrt((px - cx) ** 2 + (py - cy) ** 2);
+      const distFade = 1 - (dist / maxDist);
+      const edgeL = dx / (w * 0.2);
+      const edgeR = (w - dx) / (w * 0.2);
+      const edgeT = dy / (h * 0.15);
+      const edgeB = (h - dy) / (h * 0.15);
+      const edgeFade = Math.min(1, edgeL, edgeR, edgeT, edgeB);
+
+      const radius = maxRadius * Math.max(0, distFade) * Math.max(0, edgeFade);
+      if (radius < 0.2) continue;
+      const alpha = Math.min(1, distFade * 1.2) * Math.max(0, edgeFade);
+      if (alpha < 0.05) continue;
+
+      ctx.globalAlpha = alpha;
+      ctx.beginPath();
+      ctx.arc(px, py, radius, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
+  }
+  ctx.globalAlpha = 1;
 }
 
 type PosePreset = "idle" | "swing_bottom" | "swing_forward" | "swing_back" | "freefall" | "custom";
@@ -45,32 +126,32 @@ type PosePreset = "idle" | "swing_bottom" | "swing_forward" | "swing_back" | "fr
 const POSE_PRESETS: Record<Exclude<PosePreset, "custom">, {
   rArm: V2; lArm: V2; rLeg: V2; lLeg: V2; bodyAngle: number; label: string;
 }> = {
-  idle: { rArm: { x: 6, y: 8 }, lArm: { x: -6, y: 8 }, rLeg: { x: 3, y: 21 }, lLeg: { x: -3, y: 21 }, bodyAngle: 0, label: "Idle (Standing)" },
-  swing_bottom: { rArm: { x: 8, y: -14 }, lArm: { x: -5, y: -3 }, rLeg: { x: 2, y: 21 }, lLeg: { x: -2, y: 21 }, bodyAngle: 0, label: "Swing (Bottom)" },
-  swing_forward: { rArm: { x: 10, y: -16 }, lArm: { x: -4, y: -2 }, rLeg: { x: 12, y: 12 }, lLeg: { x: 8, y: 12 }, bodyAngle: 0.3, label: "Swing (Top Forward)" },
-  swing_back: { rArm: { x: 6, y: -18 }, lArm: { x: -6, y: -4 }, rLeg: { x: -6, y: 18 }, lLeg: { x: -8, y: 18 }, bodyAngle: -0.2, label: "Swing (Top Back)" },
-  freefall: { rArm: { x: 6, y: -14 }, lArm: { x: -6, y: -14 }, rLeg: { x: 2, y: 20 }, lLeg: { x: -2, y: 20 }, bodyAngle: 0.5, label: "Freefall" },
+  idle: { rArm: { x: 8, y: 8 }, lArm: { x: -8, y: 8 }, rLeg: { x: 2.5, y: 20 }, lLeg: { x: -2.5, y: 20 }, bodyAngle: 0, label: "Idle" },
+  swing_bottom: { rArm: { x: 14, y: -14 }, lArm: { x: -6, y: -4 }, rLeg: { x: 2, y: 22 }, lLeg: { x: -2, y: 22 }, bodyAngle: 0, label: "Swing Bottom" },
+  swing_forward: { rArm: { x: 14, y: -14 }, lArm: { x: -6, y: -4 }, rLeg: { x: 16, y: 4 }, lLeg: { x: 12, y: 6 }, bodyAngle: 0.3, label: "Swing Fwd" },
+  swing_back: { rArm: { x: 14, y: -18 }, lArm: { x: -6, y: -4 }, rLeg: { x: -12, y: 24 }, lLeg: { x: -14, y: 26 }, bodyAngle: -0.2, label: "Swing Back" },
+  freefall: { rArm: { x: 10, y: -14 }, lArm: { x: -10, y: -14 }, rLeg: { x: 2, y: 21 }, lLeg: { x: -2, y: 21 }, bodyAngle: 0.5, label: "Freefall" },
 };
 
 export default function Rig() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [pose, setPose] = useState<PosePreset>("idle");
   const [bodyAngle, setBodyAngle] = useState(0);
-  const [scale, setScale] = useState(3.0); // Display scale for visibility
-  const [charScale, setCharScale] = useState(0.95); // Actual character scale factor
+  const [scale, setScale] = useState(4.0);
+  const [charScale, setCharScale] = useState(0.95);
   const [upperArm, setUpperArm] = useState(9);
   const [forearm, setForearm] = useState(8);
   const [thigh, setThigh] = useState(11);
   const [shin, setShin] = useState(10);
-  const [rArmTarget, setRArmTarget] = useState<V2>({ x: 6, y: 8 });
-  const [lArmTarget, setLArmTarget] = useState<V2>({ x: -6, y: 8 });
-  const [rLegTarget, setRLegTarget] = useState<V2>({ x: 3, y: 21 });
-  const [lLegTarget, setLLegTarget] = useState<V2>({ x: -3, y: 21 });
+  const [rArmTarget, setRArmTarget] = useState<V2>({ x: 8, y: 8 });
+  const [lArmTarget, setLArmTarget] = useState<V2>({ x: -8, y: 8 });
+  const [rLegTarget, setRLegTarget] = useState<V2>({ x: 2.5, y: 20 });
+  const [lLegTarget, setLLegTarget] = useState<V2>({ x: -2.5, y: 20 });
   const [showBones, setShowBones] = useState(true);
   const [showJoints, setShowJoints] = useState(true);
   const [showTargets, setShowTargets] = useState(true);
   const [showSkin, setShowSkin] = useState(true);
-  const [dragging, setDragging] = useState<string | null>(null);
+  const draggingRef = useRef<string | null>(null);
 
   // Apply pose presets
   useEffect(() => {
@@ -83,6 +164,78 @@ export default function Rig() {
     setBodyAngle(p.bodyAngle);
   }, [pose]);
 
+  // Convert pointer position to character-local coordinates
+  const pointerToLocal = useCallback((clientX: number, clientY: number): V2 => {
+    const canvas = canvasRef.current;
+    if (!canvas) return { x: 0, y: 0 };
+    const rect = canvas.getBoundingClientRect();
+    // Account for CSS scaling vs canvas pixel size
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    const canvasX = (clientX - rect.left) * scaleX;
+    const canvasY = (clientY - rect.top) * scaleY;
+    // Reverse the canvas transforms: translate(w/2, h/2) -> scale(scale) -> rotate(bodyAngle) -> scale(charScale)
+    const cx = (canvasX - canvas.width / 2) / scale;
+    const cy = (canvasY - canvas.height / 2) / scale;
+    // Reverse rotation
+    const cos = Math.cos(-bodyAngle);
+    const sin = Math.sin(-bodyAngle);
+    const rx = cx * cos - cy * sin;
+    const ry = cx * sin + cy * cos;
+    // Reverse charScale
+    return { x: rx / charScale, y: ry / charScale };
+  }, [scale, bodyAngle, charScale]);
+
+  // Pointer event handlers (work for mouse AND touch)
+  const handlePointerDown = useCallback((e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    canvas.setPointerCapture(e.pointerId);
+
+    const local = pointerToLocal(e.clientX, e.clientY);
+
+    const targets = [
+      { id: "rArm", pos: rArmTarget },
+      { id: "lArm", pos: lArmTarget },
+      { id: "rLeg", pos: rLegTarget },
+      { id: "lLeg", pos: lLegTarget },
+    ];
+
+    // Hit test: find closest target within 6 units (generous grab radius)
+    let closest: { id: string; dist: number } | null = null;
+    for (const t of targets) {
+      const dx = local.x - t.pos.x;
+      const dy = local.y - t.pos.y;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist < 8 && (!closest || dist < closest.dist)) {
+        closest = { id: t.id, dist };
+      }
+    }
+
+    if (closest) {
+      draggingRef.current = closest.id;
+      if (pose !== "custom") setPose("custom");
+    }
+  }, [pointerToLocal, rArmTarget, lArmTarget, rLegTarget, lLegTarget, pose]);
+
+  const handlePointerMove = useCallback((e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!draggingRef.current) return;
+    const local = pointerToLocal(e.clientX, e.clientY);
+    const pos = { x: Math.round(local.x * 2) / 2, y: Math.round(local.y * 2) / 2 };
+
+    switch (draggingRef.current) {
+      case "rArm": setRArmTarget(pos); break;
+      case "lArm": setLArmTarget(pos); break;
+      case "rLeg": setRLegTarget(pos); break;
+      case "lLeg": setLLegTarget(pos); break;
+    }
+  }, [pointerToLocal]);
+
+  const handlePointerUp = useCallback(() => {
+    draggingRef.current = null;
+  }, []);
+
+  // Draw the character using the EXACT same rendering as the game
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -97,142 +250,209 @@ export default function Rig() {
     ctx.fillRect(0, 0, w, h);
 
     // Grid
-    ctx.strokeStyle = "rgba(255,255,255,0.05)";
+    ctx.strokeStyle = "rgba(255,255,255,0.04)";
     ctx.lineWidth = 1;
     const gridSize = 20 * scale;
-    for (let x = w / 2 % gridSize; x < w; x += gridSize) {
-      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+    for (let gx = w / 2 % gridSize; gx < w; gx += gridSize) {
+      ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke();
     }
-    for (let y = h / 2 % gridSize; y < h; y += gridSize) {
-      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+    for (let gy = h / 2 % gridSize; gy < h; gy += gridSize) {
+      ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke();
     }
 
     // Center crosshair
-    ctx.strokeStyle = "rgba(255,255,255,0.15)";
+    ctx.strokeStyle = "rgba(255,255,255,0.12)";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
     ctx.beginPath(); ctx.moveTo(w / 2, 0); ctx.lineTo(w / 2, h); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2); ctx.stroke();
+    ctx.setLineDash([]);
 
-    // Transform to character space
+    // Transform to character space (same as game)
     ctx.save();
     ctx.translate(w / 2, h / 2);
     ctx.scale(scale, scale);
     ctx.rotate(bodyAngle);
     ctx.scale(charScale, charScale);
 
-    // Spine/body reference
-    const hipY = 5;
-    const shoulderY = -8;
-    const rShoulder: V2 = { x: 5, y: shoulderY };
-    const lShoulder: V2 = { x: -5, y: shoulderY };
-    const rHip: V2 = { x: 3, y: hipY };
-    const lHip: V2 = { x: -3, y: hipY };
+    // Same joint origins as game
+    const rShoulder: V2 = { x: 5, y: -7 };
+    const lShoulder: V2 = { x: -5, y: -7 };
+    const rHip: V2 = { x: 2.5, y: 8 };
+    const lHip: V2 = { x: -2.5, y: 8 };
 
-    // Solve IK
+    // Solve IK with same bend directions as game
     const rArm = solveIK2Bone(rShoulder, rArmTarget, upperArm, forearm, 1);
-    const lArm = solveIK2Bone(lShoulder, lArmTarget, upperArm, forearm, -1);
+    const lArm = solveIK2Bone(lShoulder, lArmTarget, upperArm, forearm, 1);
     const rLeg = solveIK2Bone(rHip, rLegTarget, thigh, shin, -1);
     const lLeg = solveIK2Bone(lHip, lLegTarget, thigh, shin, -1);
 
-    // Draw skin (simplified character)
+    // ─── SKIN: Exact copy of game's drawSpidey rendering ───
     if (showSkin) {
-      // Torso
-      ctx.fillStyle = "#cc2222";
-      ctx.beginPath();
-      ctx.moveTo(-5, shoulderY);
-      ctx.lineTo(5, shoulderY);
-      ctx.lineTo(4, hipY);
-      ctx.lineTo(-4, hipY);
-      ctx.closePath();
-      ctx.fill();
-
-      // Blue side panels
-      ctx.fillStyle = "#2244aa";
-      ctx.beginPath();
-      ctx.moveTo(-5, shoulderY); ctx.lineTo(-4, shoulderY + 2);
-      ctx.lineTo(-3, hipY); ctx.lineTo(-4, hipY);
-      ctx.closePath(); ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(5, shoulderY); ctx.lineTo(4, shoulderY + 2);
-      ctx.lineTo(3, hipY); ctx.lineTo(4, hipY);
-      ctx.closePath(); ctx.fill();
-
-      // Limbs (tapered)
-      const drawLimb = (from: V2, mid: V2, to: V2, color1: string, color2: string, w1: number, w2: number) => {
-        ctx.strokeStyle = color1;
-        ctx.lineWidth = w1;
-        ctx.lineCap = "round";
-        ctx.beginPath(); ctx.moveTo(from.x, from.y); ctx.lineTo(mid.x, mid.y); ctx.stroke();
-        ctx.strokeStyle = color2;
-        ctx.lineWidth = w2;
-        ctx.beginPath(); ctx.moveTo(mid.x, mid.y); ctx.lineTo(to.x, to.y); ctx.stroke();
+      // Limb drawing helper (same as game)
+      const drawLimb = (start: V2, joint: V2, end: V2, upperColor: string, lowerColor: string, upperW: number, lowerW: number) => {
+        ctx.lineCap = "round"; ctx.lineJoin = "round";
+        // Shadow
+        ctx.strokeStyle = "rgba(0,0,0,0.25)";
+        ctx.lineWidth = upperW + 2;
+        ctx.beginPath(); ctx.moveTo(start.x + 1, start.y + 1); ctx.lineTo(joint.x + 1, joint.y + 1); ctx.stroke();
+        ctx.lineWidth = lowerW + 2;
+        ctx.beginPath(); ctx.moveTo(joint.x + 1, joint.y + 1); ctx.lineTo(end.x + 1, end.y + 1); ctx.stroke();
+        // Upper segment
+        ctx.strokeStyle = upperColor;
+        ctx.lineWidth = upperW;
+        ctx.beginPath(); ctx.moveTo(start.x, start.y); ctx.lineTo(joint.x, joint.y); ctx.stroke();
+        // Lower segment
+        ctx.strokeStyle = lowerColor;
+        ctx.lineWidth = lowerW;
+        ctx.beginPath(); ctx.moveTo(joint.x, joint.y); ctx.lineTo(end.x, end.y); ctx.stroke();
+        // Joint circle
+        ctx.fillStyle = upperColor;
+        ctx.beginPath(); ctx.arc(joint.x, joint.y, upperW * 0.4, 0, Math.PI * 2); ctx.fill();
+        // Ink outline
+        ctx.strokeStyle = "#000";
+        ctx.lineWidth = 0.8;
+        ctx.beginPath(); ctx.moveTo(start.x, start.y); ctx.lineTo(joint.x, joint.y); ctx.lineTo(end.x, end.y); ctx.stroke();
       };
 
-      // Arms
-      drawLimb(rShoulder, rArm.joint, rArm.end, "#cc2222", "#cc2222", 3.5, 2.8);
-      drawLimb(lShoulder, lArm.joint, lArm.end, "#cc2222", "#cc2222", 3.5, 2.8);
-      // Legs
-      drawLimb(rHip, rLeg.joint, rLeg.end, "#2244aa", "#cc2222", 4, 3);
-      drawLimb(lHip, lLeg.joint, lLeg.end, "#2244aa", "#cc2222", 4, 3);
+      // Back legs (blue)
+      drawLimb(lHip, lLeg.joint, lLeg.end, "#1a3a8a", "#142d6a", 4.5, 3.5);
+      drawLimb(rHip, rLeg.joint, rLeg.end, "#1a3a8a", "#142d6a", 4.5, 3.5);
+
+      // Boot tops (red band at ankle)
+      ctx.strokeStyle = "#cc0000"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(rLeg.end.x, rLeg.end.y, 3, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(lLeg.end.x, lLeg.end.y, 3, 0, Math.PI * 2); ctx.stroke();
+
+      // Feet (red boots)
+      ctx.fillStyle = "#cc0000";
+      ctx.beginPath(); ctx.ellipse(rLeg.end.x + 1, rLeg.end.y + 1, 4, 2.5, 0.1, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(lLeg.end.x + 1, lLeg.end.y + 1, 4, 2.5, -0.1, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "#000"; ctx.lineWidth = 0.8;
+      ctx.beginPath(); ctx.ellipse(rLeg.end.x + 1, rLeg.end.y + 1, 4, 2.5, 0.1, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(lLeg.end.x + 1, lLeg.end.y + 1, 4, 2.5, -0.1, 0, Math.PI * 2); ctx.stroke();
+
+      // Torso
+      ctx.save();
+      ctx.fillStyle = "rgba(0,0,0,0.2)";
+      ctx.beginPath(); ctx.ellipse(1.5, 1.5, 6.5, 11, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#cc0000";
+      ctx.beginPath(); ctx.ellipse(0, 0, 6.5, 11, 0, 0, Math.PI * 2); ctx.fill();
+      // Blue side panels
+      ctx.fillStyle = "#1a3a8a";
+      ctx.beginPath(); ctx.ellipse(-5.5, 0, 2, 8, 0.1, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(5.5, 0, 2, 8, -0.1, 0, Math.PI * 2); ctx.fill();
+      // Hatching + dots
+      drawDiagonalHatch(ctx, -6.5, -11, 6, 22, 0.3, 2.5);
+      drawBenDayDots(ctx, 0, -11, 6.5, 22, 0.8, 3, "rgba(255,100,100,0.1)");
+      // Web pattern
+      ctx.strokeStyle = "rgba(0,0,0,0.4)";
+      ctx.lineWidth = 0.35;
+      for (let i = -10; i <= 10; i += 3) {
+        ctx.beginPath(); ctx.moveTo(-6, i); ctx.lineTo(6, i); ctx.stroke();
+      }
+      ctx.beginPath(); ctx.moveTo(0, -11); ctx.lineTo(0, 11); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(-5, -10); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(5, -10); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(-5.5, 6); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(5.5, 6); ctx.stroke();
+      // Spider emblem
+      ctx.fillStyle = "#000";
+      ctx.beginPath(); ctx.ellipse(0, -1, 1.2, 2.5, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "#000"; ctx.lineWidth = 0.6;
+      ctx.beginPath();
+      ctx.moveTo(-1, -2); ctx.lineTo(-3.5, -4);
+      ctx.moveTo(-1, -1); ctx.lineTo(-4, -1.5);
+      ctx.moveTo(-1, 0); ctx.lineTo(-4, 1);
+      ctx.moveTo(-1, 1); ctx.lineTo(-3, 3);
+      ctx.moveTo(1, -2); ctx.lineTo(3.5, -4);
+      ctx.moveTo(1, -1); ctx.lineTo(4, -1.5);
+      ctx.moveTo(1, 0); ctx.lineTo(4, 1);
+      ctx.moveTo(1, 1); ctx.lineTo(3, 3);
+      ctx.stroke();
+      // Torso outline
+      ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.ellipse(0, 0, 6.5, 11, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+
+      // Arms with gloves
+      const drawArmWithGlove = (shoulder: V2, arm: { joint: V2; end: V2 }) => {
+        drawLimb(shoulder, arm.joint, arm.end, "#cc0000", "#cc0000", 3.5, 3);
+        ctx.fillStyle = "#cc0000";
+        ctx.beginPath(); ctx.arc(arm.end.x, arm.end.y, 2.5, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = "#000"; ctx.lineWidth = 0.7;
+        ctx.beginPath(); ctx.arc(arm.end.x, arm.end.y, 2.5, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = "#333"; ctx.lineWidth = 0.5;
+        ctx.beginPath();
+        ctx.moveTo(arm.end.x - 2, arm.end.y); ctx.lineTo(arm.end.x + 2, arm.end.y);
+        ctx.stroke();
+      };
+      drawArmWithGlove(lShoulder, lArm);
+      drawArmWithGlove(rShoulder, rArm);
 
       // Head
-      ctx.fillStyle = "#cc2222";
-      ctx.beginPath(); ctx.ellipse(0, -14, 5, 6, 0, 0, Math.PI * 2); ctx.fill();
-      // Eyes
-      ctx.fillStyle = "#fff";
-      ctx.beginPath(); ctx.ellipse(-2.5, -15, 2.5, 2, -0.2, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.ellipse(2.5, -15, 2.5, 2, 0.2, 0, Math.PI * 2); ctx.fill();
+      ctx.save();
+      ctx.fillStyle = "rgba(0,0,0,0.2)";
+      ctx.beginPath(); ctx.ellipse(1.5, -13.5, 5.5, 6.5, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#cc0000";
+      ctx.beginPath(); ctx.ellipse(0, -14, 5.5, 6.5, 0, 0, Math.PI * 2); ctx.fill();
+      drawDiagonalHatch(ctx, -5.5, -20.5, 5, 13, 0.25, 2);
+      // Web pattern on head
+      ctx.strokeStyle = "rgba(0,0,0,0.4)";
+      ctx.lineWidth = 0.35;
+      const eyeCenter = -14;
+      for (let a = 0; a < Math.PI * 2; a += 0.35) {
+        ctx.beginPath();
+        ctx.moveTo(0, eyeCenter);
+        ctx.lineTo(Math.cos(a) * 5.5, eyeCenter + Math.sin(a) * 6.5);
+        ctx.stroke();
+      }
+      for (let r = 1.8; r <= 5; r += 1.5) {
+        ctx.beginPath(); ctx.ellipse(0, eyeCenter, r, r * 1.18, 0, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.strokeStyle = "#000"; ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.ellipse(0, -14, 5.5, 6.5, 0, 0, Math.PI * 2); ctx.stroke();
+      // Eyes (Ditko angular lenses)
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.moveTo(-4.5, -16); ctx.lineTo(-1.5, -18.5); ctx.lineTo(0.5, -14.5); ctx.lineTo(-2.5, -12.5);
+      ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = "#000"; ctx.lineWidth = 1; ctx.stroke();
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.moveTo(1.5, -16); ctx.lineTo(4.5, -18.5); ctx.lineTo(6, -14.5); ctx.lineTo(3, -12.5);
+      ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = "#000"; ctx.lineWidth = 1; ctx.stroke();
+      ctx.restore();
     }
 
-    // Draw bones
+    // ─── BONES overlay ───
     if (showBones) {
       ctx.strokeStyle = "#00ffaa";
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 2]);
-
       // Spine
-      ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(0, shoulderY); ctx.lineTo(0, hipY); ctx.stroke();
-
-      // Right arm bones
-      ctx.beginPath();
-      ctx.moveTo(rShoulder.x, rShoulder.y);
-      ctx.lineTo(rArm.joint.x, rArm.joint.y);
-      ctx.lineTo(rArm.end.x, rArm.end.y);
-      ctx.stroke();
-
-      // Left arm bones
-      ctx.beginPath();
-      ctx.moveTo(lShoulder.x, lShoulder.y);
-      ctx.lineTo(lArm.joint.x, lArm.joint.y);
-      ctx.lineTo(lArm.end.x, lArm.end.y);
-      ctx.stroke();
-
-      // Right leg bones
-      ctx.beginPath();
-      ctx.moveTo(rHip.x, rHip.y);
-      ctx.lineTo(rLeg.joint.x, rLeg.joint.y);
-      ctx.lineTo(rLeg.end.x, rLeg.end.y);
-      ctx.stroke();
-
-      // Left leg bones
-      ctx.beginPath();
-      ctx.moveTo(lHip.x, lHip.y);
-      ctx.lineTo(lLeg.joint.x, lLeg.joint.y);
-      ctx.lineTo(lLeg.end.x, lLeg.end.y);
-      ctx.stroke();
-
+      ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(0, -7); ctx.lineTo(0, 8); ctx.stroke();
+      // Right arm
+      ctx.beginPath(); ctx.moveTo(rShoulder.x, rShoulder.y); ctx.lineTo(rArm.joint.x, rArm.joint.y); ctx.lineTo(rArm.end.x, rArm.end.y); ctx.stroke();
+      // Left arm
+      ctx.beginPath(); ctx.moveTo(lShoulder.x, lShoulder.y); ctx.lineTo(lArm.joint.x, lArm.joint.y); ctx.lineTo(lArm.end.x, lArm.end.y); ctx.stroke();
+      // Right leg
+      ctx.beginPath(); ctx.moveTo(rHip.x, rHip.y); ctx.lineTo(rLeg.joint.x, rLeg.joint.y); ctx.lineTo(rLeg.end.x, rLeg.end.y); ctx.stroke();
+      // Left leg
+      ctx.beginPath(); ctx.moveTo(lHip.x, lHip.y); ctx.lineTo(lLeg.joint.x, lLeg.joint.y); ctx.lineTo(lLeg.end.x, lLeg.end.y); ctx.stroke();
       ctx.setLineDash([]);
     }
 
-    // Draw joints
+    // ─── JOINTS ───
     if (showJoints) {
       const drawJoint = (p: V2, label: string, color: string) => {
         ctx.fillStyle = color;
-        ctx.beginPath(); ctx.arc(p.x, p.y, 2, 0, Math.PI * 2); ctx.fill();
-        ctx.font = "3px monospace";
-        ctx.fillStyle = "rgba(255,255,255,0.6)";
-        ctx.fillText(label, p.x + 3, p.y - 2);
+        ctx.beginPath(); ctx.arc(p.x, p.y, 1.8, 0, Math.PI * 2); ctx.fill();
+        ctx.font = "2.5px monospace";
+        ctx.fillStyle = "rgba(255,255,255,0.7)";
+        ctx.fillText(label, p.x + 3, p.y - 1);
       };
-
       drawJoint(rShoulder, "R.Shldr", "#ff8800");
       drawJoint(lShoulder, "L.Shldr", "#ff8800");
       drawJoint(rArm.joint, "R.Elbow", "#ffcc00");
@@ -248,117 +468,84 @@ export default function Rig() {
       drawJoint({ x: 0, y: -14 }, "Head", "#ff00ff");
     }
 
-    // Draw targets (draggable)
+    // ─── IK TARGETS (draggable handles) ───
     if (showTargets) {
-      const drawTarget = (p: V2, label: string, color: string) => {
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 0.8;
+      const drawTarget = (p: V2, label: string, color: string, active: boolean) => {
+        // Outer ring (larger hit area indicator)
+        ctx.strokeStyle = active ? "#ffffff" : color;
+        ctx.lineWidth = active ? 1.2 : 0.8;
+        ctx.beginPath(); ctx.arc(p.x, p.y, active ? 4 : 3.5, 0, Math.PI * 2); ctx.stroke();
+        // Crosshair
         ctx.beginPath();
         ctx.moveTo(p.x - 3, p.y); ctx.lineTo(p.x + 3, p.y);
         ctx.moveTo(p.x, p.y - 3); ctx.lineTo(p.x, p.y + 3);
         ctx.stroke();
-        ctx.beginPath(); ctx.arc(p.x, p.y, 3, 0, Math.PI * 2); ctx.stroke();
-        ctx.font = "3px monospace";
+        // Fill center dot
         ctx.fillStyle = color;
-        ctx.fillText(label, p.x + 4, p.y + 1);
+        ctx.beginPath(); ctx.arc(p.x, p.y, 1.2, 0, Math.PI * 2); ctx.fill();
+        // Label
+        ctx.font = "2.5px monospace";
+        ctx.fillStyle = color;
+        ctx.fillText(`${label}(${p.x.toFixed(0)},${p.y.toFixed(0)})`, p.x + 5, p.y + 1);
       };
 
-      drawTarget(rArmTarget, `RA(${rArmTarget.x.toFixed(0)},${rArmTarget.y.toFixed(0)})`, "#00ff88");
-      drawTarget(lArmTarget, `LA(${lArmTarget.x.toFixed(0)},${lArmTarget.y.toFixed(0)})`, "#00ff88");
-      drawTarget(rLegTarget, `RL(${rLegTarget.x.toFixed(0)},${rLegTarget.y.toFixed(0)})`, "#88ff00");
-      drawTarget(lLegTarget, `LL(${lLegTarget.x.toFixed(0)},${lLegTarget.y.toFixed(0)})`, "#88ff00");
+      drawTarget(rArmTarget, "RA", "#00ff88", draggingRef.current === "rArm");
+      drawTarget(lArmTarget, "LA", "#00ff88", draggingRef.current === "lArm");
+      drawTarget(rLegTarget, "RL", "#88ff00", draggingRef.current === "rLeg");
+      drawTarget(lLegTarget, "LL", "#88ff00", draggingRef.current === "lLeg");
     }
 
     ctx.restore();
   }, [bodyAngle, scale, charScale, upperArm, forearm, thigh, shin, rArmTarget, lArmTarget, rLegTarget, lLegTarget, showBones, showJoints, showTargets, showSkin]);
 
+  // Redraw on any state change
   useEffect(() => { draw(); }, [draw]);
 
-  // Mouse drag for targets
-  const handleMouseDown = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const mx = (e.clientX - rect.left - canvas.width / 2) / scale / charScale;
-    const my = (e.clientY - rect.top - canvas.height / 2) / scale / charScale;
-
-    // Rotate mouse position by -bodyAngle to get into character space
-    const cos = Math.cos(-bodyAngle);
-    const sin = Math.sin(-bodyAngle);
-    const lx = mx * cos - my * sin;
-    const ly = mx * sin + my * cos;
-
-    const targets = [
-      { id: "rArm", pos: rArmTarget },
-      { id: "lArm", pos: lArmTarget },
-      { id: "rLeg", pos: rLegTarget },
-      { id: "lLeg", pos: lLegTarget },
-    ];
-
-    for (const t of targets) {
-      const dx = lx - t.pos.x;
-      const dy = ly - t.pos.y;
-      if (Math.sqrt(dx * dx + dy * dy) < 5) {
-        setDragging(t.id);
-        setPose("custom");
-        return;
+  // Also redraw during drag (requestAnimationFrame for smooth updates)
+  useEffect(() => {
+    let raf: number;
+    const loop = () => {
+      if (draggingRef.current) {
+        draw();
+        raf = requestAnimationFrame(loop);
       }
-    }
-  }, [scale, charScale, bodyAngle, rArmTarget, lArmTarget, rLegTarget, lLegTarget]);
-
-  const handleMouseMove = useCallback((e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (!dragging) return;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const mx = (e.clientX - rect.left - canvas.width / 2) / scale / charScale;
-    const my = (e.clientY - rect.top - canvas.height / 2) / scale / charScale;
-
-    const cos = Math.cos(-bodyAngle);
-    const sin = Math.sin(-bodyAngle);
-    const lx = mx * cos - my * sin;
-    const ly = mx * sin + my * cos;
-
-    const pos = { x: Math.round(lx), y: Math.round(ly) };
-    if (dragging === "rArm") setRArmTarget(pos);
-    else if (dragging === "lArm") setLArmTarget(pos);
-    else if (dragging === "rLeg") setRLegTarget(pos);
-    else if (dragging === "lLeg") setLLegTarget(pos);
-  }, [dragging, scale, charScale, bodyAngle]);
-
-  const handleMouseUp = useCallback(() => { setDragging(null); }, []);
+    };
+    loop();
+    return () => cancelAnimationFrame(raf);
+  }, [draw]);
 
   return (
-    <div style={{ display: "flex", height: "100vh", background: "#0a0a1a", color: "#eee", fontFamily: "monospace" }}>
+    <div style={{ display: "flex", height: "100vh", background: "#0a0a1a", color: "#eee", fontFamily: "monospace", overflow: "hidden" }}>
       {/* Canvas */}
       <canvas
         ref={canvasRef}
         width={700}
         height={700}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onMouseLeave={handleMouseUp}
-        style={{ flex: "0 0 700px", cursor: dragging ? "grabbing" : "crosshair" }}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerLeave={handlePointerUp}
+        style={{ flex: "0 0 700px", cursor: draggingRef.current ? "grabbing" : "crosshair", touchAction: "none" }}
       />
 
       {/* Controls Panel */}
-      <div style={{ flex: 1, padding: "20px 24px", overflowY: "auto", borderLeft: "1px solid #333", maxWidth: 360 }}>
-        <h1 style={{ fontSize: 16, margin: "0 0 20px", letterSpacing: 2 }}>RIG INSPECTOR</h1>
+      <div style={{ flex: 1, padding: "20px 24px", overflowY: "auto", borderLeft: "1px solid #222", maxWidth: 340 }}>
+        <h1 style={{ fontSize: 14, margin: "0 0 16px", letterSpacing: 2, color: "#cc0000" }}>RIG INSPECTOR</h1>
+        <p style={{ fontSize: 9, color: "#666", margin: "0 0 16px" }}>Drag the green/yellow crosshair targets on the canvas to pose the character. Same rig as in-game.</p>
 
         {/* Pose Presets */}
-        <section style={{ marginBottom: 20 }}>
-          <h3 style={{ fontSize: 11, color: "#888", margin: "0 0 8px", textTransform: "uppercase" }}>Pose Preset</h3>
+        <section style={{ marginBottom: 16 }}>
+          <h3 style={{ fontSize: 10, color: "#888", margin: "0 0 6px", textTransform: "uppercase" }}>Pose</h3>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
             {(Object.keys(POSE_PRESETS) as Exclude<PosePreset, "custom">[]).map(k => (
               <button
                 key={k}
                 onClick={() => setPose(k)}
                 style={{
-                  background: pose === k ? "#333" : "#1a1a2e",
+                  background: pose === k ? "#222" : "#111",
                   border: `1px solid ${pose === k ? "#00ff66" : "#333"}`,
-                  borderRadius: 3, padding: "4px 8px", color: "#eee",
-                  fontSize: 10, cursor: "pointer", fontFamily: "monospace",
+                  borderRadius: 3, padding: "3px 7px", color: "#eee",
+                  fontSize: 9, cursor: "pointer", fontFamily: "monospace",
                 }}
               >
                 {POSE_PRESETS[k].label}
@@ -367,29 +554,29 @@ export default function Rig() {
             <button
               onClick={() => setPose("custom")}
               style={{
-                background: pose === "custom" ? "#333" : "#1a1a2e",
+                background: pose === "custom" ? "#222" : "#111",
                 border: `1px solid ${pose === "custom" ? "#ff8800" : "#333"}`,
-                borderRadius: 3, padding: "4px 8px", color: "#eee",
-                fontSize: 10, cursor: "pointer", fontFamily: "monospace",
+                borderRadius: 3, padding: "3px 7px", color: "#eee",
+                fontSize: 9, cursor: "pointer", fontFamily: "monospace",
               }}
             >
-              Custom (drag targets)
+              Custom
             </button>
           </div>
         </section>
 
-        {/* Display */}
-        <section style={{ marginBottom: 20 }}>
-          <h3 style={{ fontSize: 11, color: "#888", margin: "0 0 8px", textTransform: "uppercase" }}>Display</h3>
-          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        {/* Display toggles */}
+        <section style={{ marginBottom: 16 }}>
+          <h3 style={{ fontSize: 10, color: "#888", margin: "0 0 6px", textTransform: "uppercase" }}>Display</h3>
+          <div style={{ display: "flex", gap: 12 }}>
             {[
+              { label: "Skin", val: showSkin, set: setShowSkin },
               { label: "Bones", val: showBones, set: setShowBones },
               { label: "Joints", val: showJoints, set: setShowJoints },
               { label: "Targets", val: showTargets, set: setShowTargets },
-              { label: "Skin", val: showSkin, set: setShowSkin },
             ].map(({ label, val, set }) => (
-              <label key={label} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11, cursor: "pointer" }}>
-                <input type="checkbox" checked={val} onChange={e => set(e.target.checked)} style={{ accentColor: "#00ff66" }} />
+              <label key={label} style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 9, cursor: "pointer" }}>
+                <input type="checkbox" checked={val} onChange={e => set(e.target.checked)} style={{ accentColor: "#00ff66", width: 12, height: 12 }} />
                 {label}
               </label>
             ))}
@@ -397,60 +584,60 @@ export default function Rig() {
         </section>
 
         {/* Body Angle */}
-        <section style={{ marginBottom: 20 }}>
-          <h3 style={{ fontSize: 11, color: "#888", margin: "0 0 8px", textTransform: "uppercase" }}>
-            Body Angle: {(bodyAngle * 180 / Math.PI).toFixed(1)}°
+        <section style={{ marginBottom: 16 }}>
+          <h3 style={{ fontSize: 10, color: "#888", margin: "0 0 4px", textTransform: "uppercase" }}>
+            Body Angle: {(bodyAngle * 180 / Math.PI).toFixed(1)}deg
           </h3>
           <input
             type="range" min={-3.14} max={3.14} step={0.01} value={bodyAngle}
-            onChange={e => { setBodyAngle(parseFloat(e.target.value)); setPose("custom"); }}
-            style={{ width: "100%" }}
+            onChange={e => { setBodyAngle(parseFloat(e.target.value)); if (pose !== "custom") setPose("custom"); }}
+            style={{ width: "100%", accentColor: "#cc0000" }}
           />
         </section>
 
         {/* Scale */}
-        <section style={{ marginBottom: 20 }}>
-          <h3 style={{ fontSize: 11, color: "#888", margin: "0 0 8px", textTransform: "uppercase" }}>
-            View Scale: {scale.toFixed(1)}x | Char Scale: {charScale.toFixed(2)}
+        <section style={{ marginBottom: 16 }}>
+          <h3 style={{ fontSize: 10, color: "#888", margin: "0 0 4px", textTransform: "uppercase" }}>
+            View: {scale.toFixed(1)}x | Char: {charScale.toFixed(2)}
           </h3>
           <div style={{ display: "flex", gap: 8 }}>
-            <input type="range" min={1} max={8} step={0.1} value={scale} onChange={e => setScale(parseFloat(e.target.value))} style={{ flex: 1 }} />
-            <input type="range" min={0.5} max={2} step={0.05} value={charScale} onChange={e => { setCharScale(parseFloat(e.target.value)); setPose("custom"); }} style={{ flex: 1 }} />
+            <input type="range" min={1} max={8} step={0.1} value={scale} onChange={e => setScale(parseFloat(e.target.value))} style={{ flex: 1, accentColor: "#666" }} />
+            <input type="range" min={0.5} max={2} step={0.05} value={charScale} onChange={e => { setCharScale(parseFloat(e.target.value)); if (pose !== "custom") setPose("custom"); }} style={{ flex: 1, accentColor: "#666" }} />
           </div>
         </section>
 
         {/* Bone Lengths */}
-        <section style={{ marginBottom: 20 }}>
-          <h3 style={{ fontSize: 11, color: "#888", margin: "0 0 8px", textTransform: "uppercase" }}>Bone Lengths</h3>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-            <label style={{ fontSize: 10 }}>Upper Arm: {upperArm}
-              <input type="range" min={4} max={16} step={1} value={upperArm} onChange={e => setUpperArm(parseInt(e.target.value))} style={{ width: "100%" }} />
+        <section style={{ marginBottom: 16 }}>
+          <h3 style={{ fontSize: 10, color: "#888", margin: "0 0 4px", textTransform: "uppercase" }}>Bone Lengths</h3>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+            <label style={{ fontSize: 9 }}>UpperArm: {upperArm}
+              <input type="range" min={4} max={16} step={1} value={upperArm} onChange={e => setUpperArm(parseInt(e.target.value))} style={{ width: "100%", accentColor: "#00ff66" }} />
             </label>
-            <label style={{ fontSize: 10 }}>Forearm: {forearm}
-              <input type="range" min={4} max={16} step={1} value={forearm} onChange={e => setForearm(parseInt(e.target.value))} style={{ width: "100%" }} />
+            <label style={{ fontSize: 9 }}>Forearm: {forearm}
+              <input type="range" min={4} max={16} step={1} value={forearm} onChange={e => setForearm(parseInt(e.target.value))} style={{ width: "100%", accentColor: "#00ff66" }} />
             </label>
-            <label style={{ fontSize: 10 }}>Thigh: {thigh}
-              <input type="range" min={4} max={18} step={1} value={thigh} onChange={e => setThigh(parseInt(e.target.value))} style={{ width: "100%" }} />
+            <label style={{ fontSize: 9 }}>Thigh: {thigh}
+              <input type="range" min={4} max={18} step={1} value={thigh} onChange={e => setThigh(parseInt(e.target.value))} style={{ width: "100%", accentColor: "#88ff00" }} />
             </label>
-            <label style={{ fontSize: 10 }}>Shin: {shin}
-              <input type="range" min={4} max={18} step={1} value={shin} onChange={e => setShin(parseInt(e.target.value))} style={{ width: "100%" }} />
+            <label style={{ fontSize: 9 }}>Shin: {shin}
+              <input type="range" min={4} max={18} step={1} value={shin} onChange={e => setShin(parseInt(e.target.value))} style={{ width: "100%", accentColor: "#88ff00" }} />
             </label>
           </div>
         </section>
 
-        {/* Target Positions */}
-        <section style={{ marginBottom: 20 }}>
-          <h3 style={{ fontSize: 11, color: "#888", margin: "0 0 8px", textTransform: "uppercase" }}>IK Targets (drag on canvas or edit)</h3>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6, fontSize: 10 }}>
-            <div>R.Arm: ({rArmTarget.x}, {rArmTarget.y})</div>
-            <div>L.Arm: ({lArmTarget.x}, {lArmTarget.y})</div>
-            <div>R.Leg: ({rLegTarget.x}, {rLegTarget.y})</div>
-            <div>L.Leg: ({lLegTarget.x}, {lLegTarget.y})</div>
+        {/* IK Target readout */}
+        <section style={{ marginBottom: 16 }}>
+          <h3 style={{ fontSize: 10, color: "#888", margin: "0 0 4px", textTransform: "uppercase" }}>IK Targets</h3>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4, fontSize: 9, color: "#aaa" }}>
+            <div style={{ color: "#00ff88" }}>R.Arm: ({rArmTarget.x}, {rArmTarget.y})</div>
+            <div style={{ color: "#00ff88" }}>L.Arm: ({lArmTarget.x}, {lArmTarget.y})</div>
+            <div style={{ color: "#88ff00" }}>R.Leg: ({rLegTarget.x}, {rLegTarget.y})</div>
+            <div style={{ color: "#88ff00" }}>L.Leg: ({lLegTarget.x}, {lLegTarget.y})</div>
           </div>
         </section>
 
         {/* Back link */}
-        <a href="/" style={{ color: "#666", fontSize: 10, textDecoration: "none" }}>← Back to Game</a>
+        <a href="/" style={{ color: "#555", fontSize: 9, textDecoration: "none" }}>← Back to Game</a>
       </div>
     </div>
   );
