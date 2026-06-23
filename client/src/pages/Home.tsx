@@ -118,6 +118,8 @@ interface GameState {
   lastTap: number;
   walkPhase: number;
   swingPhase: number;
+  bodyAngle: number;    // Current body rotation angle (persists, allows full 360 flips)
+  angularVel: number;   // Angular velocity (rad/s) - builds during swing, carries into freefall
   usedMarvelNames: Set<string>;
 }
 
@@ -481,6 +483,8 @@ export default function Home() {
       lastTap: 0,
       walkPhase: 0,
       swingPhase: 0,
+      bodyAngle: 0,
+      angularVel: 0,
       usedMarvelNames: usedMarvel,
     };
   }, []);
@@ -496,20 +500,28 @@ export default function Home() {
 
       const roofY = groundY - b.h;
       const points: V2[] = [
-        { x: b.x + 5, y: roofY },
-        { x: b.x + b.w - 5, y: roofY },
-        { x: b.x + b.w / 2, y: roofY },
+        // Rooftop edges (ON the roof, not above it)
+        { x: b.x + 5, y: roofY + 2 },
+        { x: b.x + b.w - 5, y: roofY + 2 },
+        { x: b.x + b.w / 2, y: roofY + 2 },
+        // Upper ledges (on the building face)
         { x: b.x + b.w - 3, y: roofY + b.h * 0.15 },
-        { x: b.x + 3, y: roofY + b.h * 0.2 },
+        { x: b.x + 3, y: roofY + b.h * 0.15 },
+        // Mid-building cornices
+        { x: b.x + b.w / 2, y: roofY + b.h * 0.3 },
+        { x: b.x + 5, y: roofY + b.h * 0.35 },
+        { x: b.x + b.w - 5, y: roofY + b.h * 0.35 },
       ];
 
       if (b.h > 400) {
+        // Tall buildings get more anchor points along the face
         points.push({ x: b.x + b.w / 2, y: roofY + b.h * 0.1 });
-        points.push({ x: b.x + b.w - 5, y: roofY + b.h * 0.25 });
+        points.push({ x: b.x + b.w - 5, y: roofY + b.h * 0.2 });
+        points.push({ x: b.x + 5, y: roofY + b.h * 0.45 });
       }
 
       if (b.hasFireEscape) {
-        for (let fy = 0.15; fy < 0.6; fy += 0.15) {
+        for (let fy = 0.12; fy < 0.6; fy += 0.12) {
           points.push({ x: b.x + 8, y: roofY + b.h * fy });
         }
       }
@@ -600,9 +612,39 @@ export default function Home() {
 
       state.onGround = false;
       state.swingPhase += dt * 3;
+
+      // Angular velocity: compute from tangential acceleration during swing
+      // The faster the swing arc changes direction, the more spin builds up
+      if (state.webs.length > 0) {
+        const web = state.webs[0];
+        const dx = state.px - web.anchor.x;
+        const dy = state.py - web.anchor.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        if (dist > 1) {
+          // Angular velocity = tangential speed / radius
+          const tangX = -dy / dist;
+          const tangY = dx / dist;
+          const tangSpeed = state.vx * tangX + state.vy * tangY;
+          const targetAngVel = tangSpeed / dist * 2.5; // amplify for visual drama
+          // Smoothly blend toward target
+          state.angularVel += (targetAngVel - state.angularVel) * 4 * dt;
+        }
+      }
     } else {
       state.px += state.vx * dt;
       state.py += state.vy * dt;
+      // In freefall: angular velocity persists (flip momentum carries)
+      // Slight drag so it doesn't spin forever
+      state.angularVel *= (1 - 0.5 * dt);
+    }
+
+    // Integrate body angle from angular velocity
+    state.bodyAngle += state.angularVel * dt;
+
+    // On ground: quickly return to upright
+    if (state.onGround) {
+      state.bodyAngle *= (1 - 8 * dt); // fast decay to 0
+      state.angularVel = 0;
     }
 
     // Forward momentum
@@ -610,11 +652,17 @@ export default function Home() {
       state.vx += 250 * dt;
     }
 
-    // Ground (bounce, no death)
-    if (state.py >= groundY - 20) {
-      state.py = groundY - 20;
-      state.vy = -Math.abs(state.vy) * 0.2;
-      state.onGround = state.vy > -50;
+    // Ground collision: character origin is at torso center, feet extend ~24px below at current scale
+    const feetOffset = 24; // distance from character origin to feet
+    if (state.py >= groundY - feetOffset) {
+      state.py = groundY - feetOffset;
+      if (state.vy > 100) {
+        // Small bounce only on hard landing
+        state.vy = -Math.abs(state.vy) * 0.15;
+      } else {
+        state.vy = 0;
+      }
+      state.onGround = true;
       state.vx *= 0.98;
       state.walkPhase += state.vx * dt * 0.012;
       if (state.webs.length > 0) state.webs = [];
@@ -697,12 +745,42 @@ export default function Home() {
     ctx.fillStyle = b.color;
     ctx.fillRect(bx, by, b.w, b.h);
 
+    // ─── Building surface texture: procedural jitter/noise ───
+    // Gives the building a hand-painted, messy brush feel
+    const rng = sr(Math.floor(b.x * 7.3 + b.h * 2.1));
+    ctx.globalAlpha = 0.12;
+    // Horizontal streaks (like weathering)
+    for (let ty = 0; ty < b.h; ty += 3 + rng() * 4) {
+      const streak = rng();
+      if (streak > 0.4) continue;
+      const sx = bx + rng() * b.w * 0.3;
+      const sw = b.w * (0.2 + rng() * 0.6);
+      ctx.fillStyle = rng() > 0.5 ? "rgba(0,0,0,0.3)" : "rgba(255,255,255,0.15)";
+      ctx.fillRect(sx, by + ty, sw, 1 + rng() * 2);
+    }
+    // Vertical drip marks
+    for (let i = 0; i < 6; i++) {
+      const dx = bx + rng() * b.w;
+      const dh = 20 + rng() * 60;
+      const dy = by + rng() * (b.h - dh);
+      ctx.fillStyle = "rgba(0,0,0,0.2)";
+      ctx.fillRect(dx, dy, 1, dh);
+    }
+    // Color variation patches
+    for (let i = 0; i < 4; i++) {
+      const px = bx + rng() * (b.w - 20);
+      const py2 = by + rng() * (b.h - 30);
+      const pw = 10 + rng() * 25;
+      const ph = 10 + rng() * 25;
+      ctx.fillStyle = rng() > 0.5 ? "rgba(255,255,200,0.06)" : "rgba(0,0,50,0.08)";
+      ctx.fillRect(px, py2, pw, ph);
+    }
+    ctx.globalAlpha = 1;
+
     // ─── Diagonal hatching (shadow side = LEFT, where light doesn't reach) ───
-    // Hatching covers left 35% of building, fading toward center
     drawDiagonalHatch(ctx, bx, by, b.w * 0.35, b.h, 0.4, 5);
 
     // ─── Ben-Day dots (highlight side = RIGHT, where moonlight hits) ───
-    // Dots are largest near upper-right corner, shrink to nothing toward center
     drawBenDayDots(ctx, bx + b.w * 0.55, by, b.w * 0.45, b.h, 2.5, 8, "rgba(255,255,255,0.08)")
 
     // ─── Ink outline ───
@@ -720,19 +798,28 @@ export default function Home() {
 
     for (let row = 0; row < nRows; row++) {
       for (let col = 0; col < nCols; col++) {
-        // Stable lit/unlit based on building world position + grid index (never changes)
+        // Stable lit/unlit based on building world position + grid index
         const seed = b.x * 0.13 + col * 7.3 + row * 4.7;
         const lit = Math.sin(seed) > 0.15;
         const drawX = bx + 10 + col * winSpacingX;
         const drawY = by + 20 + row * winSpacingY;
+        const cx = drawX + winW / 2;
+        const cy = drawY + winH / 2;
         if (lit) {
-          // Stable color based on seed (not Math.random which changes every frame)
+          // Radial glow (like lamp lights) - warm bloom emanating from window
           const warmth = Math.sin(seed * 2.1 + 0.5);
-          ctx.fillStyle = warmth > 0.3 ? "#ffcc44" : warmth > -0.2 ? "#44aaff" : "#ff6688";
+          const baseColor = warmth > 0.3 ? [255, 204, 68] : warmth > -0.2 ? [68, 170, 255] : [255, 102, 136];
+          // Outer glow halo
+          const glowR = Math.max(winW, winH) * 1.2;
+          const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, glowR);
+          glow.addColorStop(0, `rgba(${baseColor[0]},${baseColor[1]},${baseColor[2]},0.6)`);
+          glow.addColorStop(0.4, `rgba(${baseColor[0]},${baseColor[1]},${baseColor[2]},0.25)`);
+          glow.addColorStop(1, `rgba(${baseColor[0]},${baseColor[1]},${baseColor[2]},0)`);
+          ctx.fillStyle = glow;
+          ctx.fillRect(cx - glowR, cy - glowR, glowR * 2, glowR * 2);
+          // Window core (bright center)
+          ctx.fillStyle = `rgba(${Math.min(255, baseColor[0] + 40)},${Math.min(255, baseColor[1] + 40)},${Math.min(255, baseColor[2] + 40)},0.9)`;
           ctx.fillRect(drawX, drawY, winW, winH);
-          // Window glow
-          ctx.fillStyle = "rgba(255,200,100,0.05)";
-          ctx.fillRect(drawX - 2, drawY - 2, winW + 4, winH + 4);
         } else {
           ctx.fillStyle = "rgba(0,0,0,0.3)";
           ctx.fillRect(drawX, drawY, winW, winH);
@@ -831,14 +918,80 @@ export default function Home() {
         ctx.strokeStyle = "rgba(100,200,255,0.8)"; ctx.lineWidth = 1;
         ctx.beginPath(); ctx.arc(arcX, arcY, 8, 0, Math.PI * 2); ctx.stroke();
       } else if (b.marvelName === "SANCTUM") {
-        // Circular window (Eye of Agamotto)
-        const eyeX = bx + b.w / 2, eyeY = by + 50;
-        ctx.strokeStyle = b.accentColor; ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(eyeX, eyeY, 10, 0, Math.PI * 2); ctx.stroke();
-        ctx.beginPath(); ctx.arc(eyeX, eyeY, 5, 0, Math.PI * 2); ctx.stroke();
-        ctx.fillStyle = b.accentColor; ctx.globalAlpha = 0.3;
-        ctx.beginPath(); ctx.arc(eyeX, eyeY, 3, 0, Math.PI * 2); ctx.fill();
-        ctx.globalAlpha = 1;
+        // Accurate Sanctum Sanctorum: Victorian brownstone
+        // Pointed roof (mansard style with dormers)
+        ctx.fillStyle = "#2a1a0a";
+        ctx.beginPath();
+        ctx.moveTo(bx, by);
+        ctx.lineTo(bx + b.w / 2, by - 25);
+        ctx.lineTo(bx + b.w, by);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5; ctx.stroke();
+        // Dormer windows on roof
+        for (let di = 0; di < 2; di++) {
+          const dx = bx + b.w * 0.3 + di * b.w * 0.4;
+          ctx.fillStyle = "#1a0a00";
+          ctx.beginPath();
+          ctx.moveTo(dx - 5, by - 5);
+          ctx.lineTo(dx, by - 14);
+          ctx.lineTo(dx + 5, by - 5);
+          ctx.closePath(); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = "#ffcc44";
+          ctx.fillRect(dx - 2, by - 9, 4, 4);
+        }
+        // Round Seal of Vishanti window (large, centered, ornate)
+        const sealX = bx + b.w / 2, sealY = by + b.h * 0.25;
+        const sealR = Math.min(b.w * 0.2, 18);
+        // Outer ornate ring
+        ctx.strokeStyle = b.accentColor; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(sealX, sealY, sealR, 0, Math.PI * 2); ctx.stroke();
+        // Inner ring
+        ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(sealX, sealY, sealR * 0.7, 0, Math.PI * 2); ctx.stroke();
+        // Radiating lines (mystical symbol)
+        ctx.lineWidth = 1;
+        for (let a = 0; a < Math.PI * 2; a += Math.PI / 6) {
+          ctx.beginPath();
+          ctx.moveTo(sealX + Math.cos(a) * sealR * 0.3, sealY + Math.sin(a) * sealR * 0.3);
+          ctx.lineTo(sealX + Math.cos(a) * sealR * 0.9, sealY + Math.sin(a) * sealR * 0.9);
+          ctx.stroke();
+        }
+        // Center eye glow
+        const eyeGlow = ctx.createRadialGradient(sealX, sealY, 0, sealX, sealY, sealR * 0.4);
+        eyeGlow.addColorStop(0, "rgba(255,170,0,0.5)");
+        eyeGlow.addColorStop(1, "rgba(255,170,0,0)");
+        ctx.fillStyle = eyeGlow;
+        ctx.beginPath(); ctx.arc(sealX, sealY, sealR * 0.4, 0, Math.PI * 2); ctx.fill();
+        // Victorian ornate trim (horizontal bands)
+        ctx.strokeStyle = "#5a3a1a"; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(bx, by + b.h * 0.45); ctx.lineTo(bx + b.w, by + b.h * 0.45); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(bx, by + b.h * 0.7); ctx.lineTo(bx + b.w, by + b.h * 0.7); ctx.stroke();
+        // Arched doorway at bottom center
+        const doorX = bx + b.w / 2 - 10, doorY = by + b.h - 40;
+        ctx.fillStyle = "#1a0a00";
+        ctx.fillRect(doorX, doorY + 8, 20, 32);
+        ctx.beginPath();
+        ctx.arc(doorX + 10, doorY + 8, 10, Math.PI, 0);
+        ctx.fill();
+        ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5;
+        ctx.strokeRect(doorX, doorY + 8, 20, 32);
+        ctx.beginPath(); ctx.arc(doorX + 10, doorY + 8, 10, Math.PI, 0); ctx.stroke();
+        // Bay windows on sides
+        for (let side = 0; side < 2; side++) {
+          const bwx = side === 0 ? bx + 8 : bx + b.w - 22;
+          for (let bwy = by + b.h * 0.5; bwy < by + b.h - 50; bwy += 35) {
+            ctx.fillStyle = "#ffcc44";
+            ctx.fillRect(bwx, bwy, 14, 18);
+            // Arched top
+            ctx.beginPath(); ctx.arc(bwx + 7, bwy, 7, Math.PI, 0); ctx.fill();
+            ctx.strokeStyle = "#3a2a1a"; ctx.lineWidth = 1;
+            ctx.strokeRect(bwx, bwy, 14, 18);
+            ctx.beginPath(); ctx.arc(bwx + 7, bwy, 7, Math.PI, 0); ctx.stroke();
+            // Divider
+            ctx.beginPath(); ctx.moveTo(bwx + 7, bwy - 5); ctx.lineTo(bwx + 7, bwy + 18); ctx.stroke();
+          }
+        }
       } else if (b.marvelName === "RAVENCROFT") {
         // Gothic pointed arches at top
         ctx.strokeStyle = b.accentColor; ctx.lineWidth = 1.5;
@@ -945,6 +1098,10 @@ export default function Home() {
         ctx.fillStyle = prop.color;
         ctx.fillRect(px - 20, py - 12, 40, 10);
         ctx.fillRect(px - 12, py - 19, 24, 8);
+        // Ditko hatching on shadow side of car
+        drawDiagonalHatch(ctx, px - 20, py - 12, 15, 10, 0.35, 3);
+        // Ben-Day dots on highlight side
+        drawBenDayDots(ctx, px + 5, py - 19, 15, 8, 1.2, 4, "rgba(255,255,255,0.1)");
         // Outline
         ctx.strokeStyle = "#000";
         ctx.lineWidth = 1.5;
@@ -973,6 +1130,8 @@ export default function Home() {
         ctx.fillStyle = prop.color;
         ctx.fillRect(px - 5, py - 22, 10, 22);
         ctx.fillRect(px - 6, py - 24, 12, 4);
+        // Ditko dots on mailbox
+        drawBenDayDots(ctx, px - 3, py - 20, 8, 18, 1, 3, "rgba(255,255,255,0.1)");
         ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5;
         ctx.strokeRect(px - 5, py - 22, 10, 22);
         break;
@@ -980,8 +1139,14 @@ export default function Home() {
       case "tree": {
         ctx.fillStyle = "#3a2a1a";
         ctx.fillRect(px - 2, py - 30, 4, 30);
+        // Hatching on trunk
+        drawDiagonalHatch(ctx, px - 2, py - 30, 4, 30, 0.4, 2);
         ctx.fillStyle = prop.color;
         ctx.beginPath(); ctx.arc(px, py - 40, 14, 0, Math.PI * 2); ctx.fill();
+        // Ben-Day dots on tree canopy (highlight)
+        drawBenDayDots(ctx, px - 5, py - 52, 14, 14, 1.5, 4, "rgba(100,255,100,0.08)");
+        // Hatching on shadow side of canopy
+        drawDiagonalHatch(ctx, px - 14, py - 54, 10, 20, 0.3, 3);
         ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5;
         ctx.beginPath(); ctx.arc(px, py - 40, 14, 0, Math.PI * 2); ctx.stroke();
         break;
@@ -1022,25 +1187,10 @@ export default function Home() {
     const speed = Math.sqrt(vx * vx + vy * vy);
     const moveAngle = Math.atan2(vy, vx);
 
-    // Body rotation: tracks velocity vector for natural momentum feel
-    // During swing: body aligns with velocity (allows full rotation/flipping)
-    // On ground: upright
-    let bodyRot = 0;
-    if (!onGround && webs.length > 0) {
-      // Swinging: body follows velocity direction aggressively
-      // moveAngle is atan2(vy, vx), so when going down it's ~PI/2, up is ~-PI/2
-      // Subtract PI/2 so "straight down" = 0 rotation (body hangs naturally)
-      bodyRot = moveAngle - Math.PI * 0.5;
-      // Normalize to [-PI, PI] to prevent sudden jumps
-      while (bodyRot > Math.PI) bodyRot -= Math.PI * 2;
-      while (bodyRot < -Math.PI) bodyRot += Math.PI * 2;
-      // Scale: at low speed barely rotates, at high speed full rotation
-      const rotScale = Math.min(speed / 600, 1.0);
-      bodyRot *= rotScale;
-    } else if (!onGround) {
-      // Freefall: body rotates with velocity (can flip if launched upward then falls)
-      bodyRot = moveAngle * 0.6;
-    }
+    // Body rotation: uses persistent bodyAngle from physics update
+    // This accumulates angular velocity during swings and carries into freefall
+    // Allows full 360-degree flips when momentum is high enough
+    const bodyRot = state.bodyAngle;
     ctx.rotate(bodyRot);
 
     const s = 1.15;
@@ -1074,30 +1224,33 @@ export default function Home() {
       rLegTarget = { x: 2.5 + Math.sin(wk) * 6, y: 20 };
       lLegTarget = { x: -2.5 - Math.sin(wk) * 6, y: 20 };
     } else if (webs.length > 0) {
-      // Swinging: arm reaches toward web anchor
+      // Swinging: each arm reaches toward its web anchor
+      // Web 0 = right hand, Web 1 = left hand (spread eagle when both active)
       const w0 = webs[0];
       const rDir = Math.atan2(w0.anchor.y - py, w0.anchor.x - px) - bodyRot;
-      rArmTarget = { x: Math.cos(rDir) * 16, y: Math.sin(rDir) * 16 };
+      rArmTarget = { x: Math.cos(rDir) * 17, y: Math.sin(rDir) * 17 };
 
       if (webs.length >= 2) {
+        // Two webs: left arm reaches to second anchor (spread wide)
         const w1 = webs[1];
         const lDir = Math.atan2(w1.anchor.y - py, w1.anchor.x - px) - bodyRot;
-        lArmTarget = { x: Math.cos(lDir) * 16, y: Math.sin(lDir) * 16 };
+        lArmTarget = { x: Math.cos(lDir) * 17, y: Math.sin(lDir) * 17 };
       } else {
-        // Free arm trails behind and below (relaxed)
-        lArmTarget = { x: -6, y: 8 + Math.sin(swingPhase * 0.7) * 3 };
+        // Single web: free arm trails back and slightly up (heroic pose)
+        lArmTarget = { x: -8, y: -2 + Math.sin(swingPhase * 0.6) * 3 };
       }
 
-      // Legs: tucked up and slightly behind during swing (knees forward)
-      const sp = swingPhase * 0.5;
-      rLegTarget = { x: -1 + Math.sin(sp) * 3, y: 16 + Math.cos(sp) * 2 };
-      lLegTarget = { x: -3 + Math.sin(sp + 1) * 2, y: 18 + Math.cos(sp + 1) * 2 };
+      // Legs: TUCK UP during swing (knees toward chest, feet behind)
+      // This is the natural swing pose - legs don't dangle, they pull up
+      const sp = swingPhase * 0.4;
+      rLegTarget = { x: 2 + Math.sin(sp) * 3, y: 10 + Math.cos(sp) * 2 };
+      lLegTarget = { x: -1 + Math.sin(sp + 0.8) * 2, y: 12 + Math.cos(sp + 0.8) * 2 };
     } else {
-      // Freefall: arms up and out, legs slightly apart and below
-      rArmTarget = { x: 10, y: -6 };
-      lArmTarget = { x: -10, y: -6 };
-      rLegTarget = { x: 4, y: 18 };
-      lLegTarget = { x: -4, y: 18 };
+      // Freefall: arms up and spread, legs tucked slightly
+      rArmTarget = { x: 9, y: -8 };
+      lArmTarget = { x: -9, y: -8 };
+      rLegTarget = { x: 3, y: 14 };
+      lLegTarget = { x: -3, y: 14 };
     }
 
     // ─── Shoulder constraints: prevent criss-cross ───
@@ -1135,10 +1288,18 @@ export default function Home() {
     rArmTarget = clampArmTarget(rShoulder, rArmTarget, true);
     lArmTarget = clampArmTarget(lShoulder, lArmTarget, false);
 
-    // Solve IK with correct bend directions
+    // Solve IK with correct bend directions:
+    // Arms: elbows bend BACKWARD (away from front of body)
+    //   In local space with body upright: right elbow bends toward +Y (down/back)
+    //   Left elbow also bends toward +Y (down/back)
+    //   bendDir 1 = joint bends in positive perpendicular = correct for both arms
+    //     when target is above (reaching up), elbow goes back
     const rArm = solveIK2Bone(rShoulder, rArmTarget, upperArm, forearm, 1);
-    const lArm = solveIK2Bone(lShoulder, lArmTarget, upperArm, forearm, -1);
-    const rLeg = solveIK2Bone(rHip, rLegTarget, thigh, shin, -1);
+    const lArm = solveIK2Bone(lShoulder, lArmTarget, upperArm, forearm, 1);
+    // Legs: knees ALWAYS bend FORWARD (toward front of body = negative Y in local space)
+    //   Both legs use bendDir 1 which pushes knee in positive perpendicular
+    //   Since targets are below hips, perpendicular points forward = correct
+    const rLeg = solveIK2Bone(rHip, rLegTarget, thigh, shin, 1);
     const lLeg = solveIK2Bone(lHip, lLegTarget, thigh, shin, 1);
 
     // ─── Rendering ───
@@ -1551,6 +1712,10 @@ export default function Home() {
       const roofInset = car.type === "suv" ? 6 : 5;
       ctx.fillStyle = car.color;
       ctx.fillRect(cx - car.w / 2 + roofInset, laneY - car.h - 6, car.w - roofInset * 2, 6);
+
+      // Ditko treatment on traffic cars
+      drawDiagonalHatch(ctx, cx - car.w / 2, laneY - car.h, car.w * 0.3, car.h, 0.3, 2.5);
+      drawBenDayDots(ctx, cx + car.w * 0.1, laneY - car.h, car.w * 0.3, car.h, 1, 3.5, "rgba(255,255,255,0.08)");
 
       // Windshield
       ctx.fillStyle = "rgba(80,160,220,0.6)";
