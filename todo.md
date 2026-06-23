@@ -1,67 +1,63 @@
 # Spider-Man Swing Game - TODO
 
-## Current Pass (Latest Feedback)
+## Latest Pass (Session 6/23)
 
-### Character Physics
-- [x] Character floating above ground when no webs active (feetOffset=30, spawn at groundY-30)
-- [x] Knees bending backward (fixed: bendDir=-1 for legs)
-- [x] Web hand should always be in front (drawn on top via conditional render order)
-- [x] Flipping not happening in freefall (angularVel multiplier 1.5→3.0, drag 0.3→0.15)
-- [x] Body orientation wrong during swing (instant bodyAngle = ropeAngle, no blend)
-- [x] Web line must come from hand position only (IK-solved endpoint)
+### Web Physics
+- [x] Web rope reel-in: rope shortens toward 40% of initial length at 300px/s, pulling player UP toward anchor for swing momentum
+- [x] Web hand assignment: checks usedHands array to prevent two webs from same hand
+- [x] Character floating above ground: disabled camY (buildings don't offset by camY)
 
-### Web Anchor
-- [x] Anchor stays FIXED at its point - rope only shortens from player side
-- [x] Web reel-in pulls player UP toward anchor
+### Flip Mechanics
+- [x] Flip seeded from angular momentum on release: multiplier increased to 5.0x (double-tap) and 3.0x (web replace)
+- [x] Freefall angular velocity: removed direction-tracking code that was fighting the initial seed, now just gentle drag (0.3*dt)
+- [x] Stronger release boost: vy -= 120, vx *= 1.15
 
-### Background Buildings
-- [x] Far/mid layer buildings FULLY OPAQUE (not translucent)
-- [x] Keep chromatic aberration effect
+### Leg Animation
+- [x] Rewritten position-based leg phases using normalized swing angle (not tanh):
+  - Bottom of arc (|angle| < 0.3): legs STRAIGHT DOWN (y=22, fully extended)
+  - Top forward (angle > 0.3): tight tuck (knees UP and FORWARD, y=4-6)
+  - Top backward (angle < -0.3): legs extend BEHIND and DOWN (ski jumper, y=16-24)
+- [x] Smooth interpolation between all three phases
 
 ### Building Variety
-- [x] Add SHORT buildings (1-2 stories): diners, laundromats, corner stores
-- [x] More height variation overall
-- [x] Denser building placement (tighter gaps)
+- [x] New building types: laundromat, shop, pharmacy (all short, 60-95px height)
+- [x] Storefront awnings: 85% of short buildings get striped trapezoid awnings
+- [x] Plate glass storefront windows with warm interior glow below awnings
+- [x] Storefront signs (small neon) on short buildings
+- [x] Max building height increased: skyscrapers now up to 700px (was 630)
+- [x] Better type distribution: ~40% tall, ~30% medium, ~30% short
+- [x] Brownstone/walkup heights reduced to 180-320 range (medium, not skyscraper)
 
-### Universal Comic Treatment
-- [x] Headlights on cars: radial dot halo (like lamp lights)
-- [x] Neon signs: hatching/glow treatment
-- [x] ALL objects get dots and/or hatching
-- [x] Window panes: some windows have mullion grids
-- [x] Brick texture on some buildings
-
-### Character / Camera
-- [x] Character smaller (scale 0.95)
-- [x] Punch in camera more (ZOOM 1.65)
-
-### Dots/Lines Size & Form
-- [x] Reduce Ben-Day dot radius and spacing globally
-- [x] Reduce hatching line spacing globally
-- [x] Dots/lines define 3D FORM on ALL objects
+### Ben-Day Dots / Hatching Bounds
+- [x] Dots no longer render above building roofline: iteration clamped to 0..h (was -spacing..h+spacing)
+- [x] Diagonal hatching segments clamped to y..y+h bounds (skip if outside)
 
 ## Previously Completed
-- [x] Webs originate from hands
-- [x] Arms extend toward web anchors
-- [x] Flipping only in freefall
-- [x] Body hangs from rope when attached
-- [x] Legs pump during swing
-- [x] Freefall pose (arms up, legs straight)
-- [x] Grapple points ON buildings
-- [x] Window radial glow
-- [x] Building surface texture
-- [x] Sanctum Sanctorum accurate
-- [x] Ditko treatment on buildings
-- [x] Rope physics (slack/tension)
-- [x] Parallax building silhouettes
-- [x] Moving traffic with headlights/taillights
-- [x] Chromatic aberration (speed-reactive)
+- [x] Webs originate from IK-solved hand positions (stored in state.handWorldPositions)
+- [x] Arms extend toward web anchors when holding
+- [x] Body hangs from rope when attached (hangAngle + velocity lean)
+- [x] Grapple points ON buildings (roof, ledges, cornices)
+- [x] Window radial glow, building surface texture, brick patterns
+- [x] Sanctum Sanctorum, Oscorp, Daily Bugle, Stark Tower, Fisk Tower, Ravencroft
+- [x] Ditko treatment on ALL objects (cars, trees, hydrants, mailboxes, benches)
+- [x] Rope physics (slack/tension pendulum)
+- [x] Parallax building silhouettes (far/mid layers, fully opaque)
+- [x] Moving traffic with headlight radial glow + dot halos + taillights
+- [x] Chromatic aberration (speed-reactive, edge-only fringe)
+- [x] ESC pause menu with debug mode
+- [x] /rig page for character pose tweaking
+- [x] Character scale 0.95, ZOOM 1.65
+- [x] Dense street props (lamps, trees, hydrants, benches, mailboxes, parked cars)
 
-## Current Issues
-- [ ] Flip on release: body straightens instead of flipping. Need to SEED angularVel from swing's angular momentum at moment of release
-- [ ] Web line still not matching rendered hand position exactly (math mismatch between web render and drawSpidey)
-- [ ] Legs always bent in same way -- need real pendulum pumping: extend forward (L-shape) on downswing, tuck (knees to chest) on upswing, phase-locked to swing position
+## Known Issues / Needs Testing
+- [ ] Leg phases need user testing: do they visually read as "straight down / tucked forward / extended behind"?
+- [ ] Reel-in speed (300px/s) may need tuning: too fast = instant pull, too slow = no momentum
+- [ ] Flip multiplier (5.0x) may be too aggressive or too weak depending on swing arc size
 
 ## Remaining / Future
 - [ ] Game title screen with PS3 Spider-Man font
 - [ ] Score/distance counter
 - [ ] Flip-detection trick bonus system
+- [ ] Body lean so web-holding arm always visually leads into direction of travel
+- [ ] More NYC signs variety (currently 20 signs)
+- [ ] Sound effects tuning

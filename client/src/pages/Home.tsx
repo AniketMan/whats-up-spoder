@@ -71,15 +71,17 @@ const sfx = new SFX();
 
 interface V2 { x: number; y: number; }
 
-interface WebLine { anchor: V2; ropeLen: number; age: number; hand: "right" | "left"; }
+interface WebLine { anchor: V2; ropeLen: number; reelTarget: number; age: number; hand: "right" | "left"; }
 
 interface Building {
   x: number; w: number; h: number;
-  type: "skyscraper" | "brownstone" | "bodega" | "glass" | "brick" | "church" | "diner" | "walkup" | "marvel";
+  type: "skyscraper" | "brownstone" | "bodega" | "glass" | "brick" | "church" | "diner" | "walkup" | "marvel" | "laundromat" | "shop" | "pharmacy";
   marvelName?: string;
   color: string; accentColor: string;
   floors: number;
   hasFireEscape: boolean;
+  hasAwning: boolean; // storefront awning
+  awningColor: string;
   signText: string; signColor: string;
   windowStyle: number; // 0-3
   roofStyle: number; // 0-3
@@ -137,7 +139,8 @@ const DOUBLE_TAP_MS = 250;
 const ZOOM = 1.65;
 const MAX_GAP = 120; // Tighter gaps for denser city feel
 const MIN_BUILDING_H = 280; // Base height for tall buildings
-const SHORT_BUILDING_H = 80; // Short buildings (diners, laundromats, corner stores)
+const MAX_BUILDING_H = 700; // Taller skyscrapers for more variety
+const SHORT_BUILDING_H = 60; // Short buildings (diners, laundromats, corner stores)
 
 const MARVEL_BUILDINGS: { name: string; type: "marvel"; minW: number; minH: number; color: string; accent: string; desc: string }[] = [
   { name: "FISK TOWER", type: "marvel", minW: 160, minH: 600, color: "#1a1a2a", accent: "#8b7355", desc: "brutalist" },
@@ -219,7 +222,13 @@ function generateCity(
   const buildings = [...existing.buildings];
   const streetProps = [...existing.streetProps];
 
-  const buildingTypes: Building["type"][] = ["skyscraper", "brownstone", "bodega", "glass", "brick", "church", "diner", "walkup"];
+  // Building type distribution: mix of tall and short for real NYC feel
+  // ~40% tall (skyscraper, glass, brick), ~30% medium (brownstone, walkup, church), ~30% short (bodega, diner, laundromat, shop, pharmacy)
+  const buildingTypes: Building["type"][] = [
+    "skyscraper", "skyscraper", "glass", "glass", // tall
+    "brownstone", "walkup", "brick", "church", // medium
+    "bodega", "diner", "laundromat", "shop", "pharmacy", "bodega", "diner" // short (more frequent)
+  ];
   const buildingColors: Record<string, string[]> = {
     skyscraper: ["#1a1a2e", "#16213e", "#0f3460"],
     brownstone: ["#4a3020", "#5a3a2a", "#3a2515"],
@@ -229,7 +238,11 @@ function generateCity(
     church: ["#3a3a3a", "#2a2a2a", "#4a4a4a"],
     diner: ["#3a1a1a", "#1a3a3a", "#3a3a1a"],
     walkup: ["#3a2a20", "#4a3a2a", "#2a2a1a"],
+    laundromat: ["#2a2a3a", "#1a2a2a", "#3a2a2a"],
+    shop: ["#2a1a2a", "#1a2a1a", "#2a2a1a"],
+    pharmacy: ["#1a2a2a", "#2a1a2a", "#1a1a2a"],
   };
+  const AWNING_COLORS = ["#cc3333", "#336633", "#333399", "#993333", "#339933", "#996633", "#663399"];
 
   let x = startX;
 
@@ -252,6 +265,8 @@ function generateCity(
         accentColor: marvel.accent,
         floors: Math.floor(h / 35),
         hasFireEscape: false,
+        hasAwning: false,
+        awningColor: "",
         signText: marvel.name,
         signColor: marvel.accent,
         windowStyle: Math.floor(r() * 4),
@@ -264,25 +279,34 @@ function generateCity(
 
       let w: number, h: number;
       switch (type) {
-        case "skyscraper": w = 100 + r() * 80; h = MIN_BUILDING_H + r() * 350; break;
-        case "brownstone": w = 60 + r() * 40; h = MIN_BUILDING_H + r() * 80; break;
-        case "bodega": w = 50 + r() * 30; h = SHORT_BUILDING_H + r() * 50; break; // SHORT
-        case "glass": w = 90 + r() * 70; h = MIN_BUILDING_H + r() * 300; break;
-        case "brick": w = 70 + r() * 50; h = MIN_BUILDING_H + r() * 150; break;
-        case "church": w = 80 + r() * 30; h = MIN_BUILDING_H + r() * 100; break;
-        case "diner": w = 60 + r() * 30; h = SHORT_BUILDING_H + r() * 30; break; // SHORT
-        case "walkup": w = 55 + r() * 35; h = MIN_BUILDING_H + r() * 120; break;
+        case "skyscraper": w = 100 + r() * 80; h = MIN_BUILDING_H + r() * (MAX_BUILDING_H - MIN_BUILDING_H); break;
+        case "brownstone": w = 60 + r() * 40; h = 180 + r() * 100; break;
+        case "bodega": w = 45 + r() * 30; h = SHORT_BUILDING_H + r() * 40; break;
+        case "glass": w = 90 + r() * 70; h = MIN_BUILDING_H + r() * 400; break;
+        case "brick": w = 70 + r() * 50; h = MIN_BUILDING_H + r() * 200; break;
+        case "church": w = 80 + r() * 30; h = 200 + r() * 120; break;
+        case "diner": w = 55 + r() * 30; h = SHORT_BUILDING_H + r() * 25; break;
+        case "walkup": w = 55 + r() * 35; h = 180 + r() * 140; break;
+        case "laundromat": w = 60 + r() * 35; h = SHORT_BUILDING_H + r() * 30; break;
+        case "shop": w = 40 + r() * 30; h = SHORT_BUILDING_H + r() * 35; break;
+        case "pharmacy": w = 50 + r() * 30; h = SHORT_BUILDING_H + r() * 30; break;
         default: w = 80; h = MIN_BUILDING_H; break;
       }
 
       const signIdx = Math.floor(r() * NYC_SIGNS.length);
       const signColors = ["#ff3333", "#33ff66", "#ffcc00", "#ff66cc", "#66ccff", "#ff8800"];
 
+      // Short buildings get awnings (storefronts)
+      const isShort = ["bodega", "diner", "laundromat", "shop", "pharmacy"].includes(type);
+      const hasAwning = isShort && r() < 0.85; // 85% of short buildings have awnings
+
       bld = {
         x, w, h, type, color,
         accentColor: signColors[Math.floor(r() * signColors.length)],
         floors: Math.floor(h / 35),
-        hasFireEscape: r() < 0.5 && type !== "glass",
+        hasFireEscape: r() < 0.5 && type !== "glass" && !isShort,
+        hasAwning,
+        awningColor: AWNING_COLORS[Math.floor(r() * AWNING_COLORS.length)],
         signText: NYC_SIGNS[signIdx],
         signColor: signColors[Math.floor(r() * signColors.length)],
         windowStyle: Math.floor(r() * 4),
@@ -357,8 +381,10 @@ function drawDiagonalHatch(
     for (let s = 0; s < segCount; s++) {
       const sx = lineStartX + s * segLen;
       const ex = sx + segLen;
-      const sy = y + (i - (sx - x));
-      const ey = y + (i - (ex - x));
+      let sy = y + (i - (sx - x));
+      let ey = y + (i - (ex - x));
+      // Clamp to rect bounds
+      if (sy < y || ey < y || sy > y + h || ey > y + h) continue;
 
       // Vertical edge fade: how close to top/bottom boundary
       const midY = (sy + ey) / 2;
@@ -396,8 +422,8 @@ function drawBenDayDots(
   // Max distance from center to farthest corner
   const maxDist = Math.sqrt(w * w + h * h) * 0.6;
 
-  for (let dy = -spacing; dy < h + spacing; dy += spacing) {
-    for (let dx = -spacing; dx < w + spacing; dx += spacing) {
+  for (let dy = 0; dy < h; dy += spacing) {
+    for (let dx = 0; dx < w; dx += spacing) {
       const px = x + dx;
       const py = y + dy;
 
@@ -405,11 +431,11 @@ function drawBenDayDots(
       const dist = Math.sqrt((px - cx) ** 2 + (py - cy) ** 2);
       const distFade = 1 - (dist / maxDist);
 
-      // Edge proximity fade: dots shrink near all 4 edges
-      const edgeL = (px - x) / (w * 0.2);
-      const edgeR = ((x + w) - px) / (w * 0.2);
-      const edgeT = (py - y) / (h * 0.15);
-      const edgeB = ((y + h) - py) / (h * 0.15);
+      // Edge proximity fade: dots shrink near all 4 edges (never escape bounds)
+      const edgeL = dx / (w * 0.2);
+      const edgeR = (w - dx) / (w * 0.2);
+      const edgeT = dy / (h * 0.15);
+      const edgeB = (h - dy) / (h * 0.15);
       const edgeFade = Math.min(1, edgeL, edgeR, edgeT, edgeB);
 
       const radius = maxRadius * Math.max(0, distFade) * Math.max(0, edgeFade);
@@ -615,8 +641,12 @@ export default function Home() {
         }
         // else: rope has slack, no constraint applied (character falls freely)
 
-        // No reel-in: rope length stays fixed once set.
-        // The swing arc is purely determined by initial rope length + gravity (natural pendulum).
+        // Reel-in: gradually shorten rope toward reelTarget
+        // This pulls the player UP toward the anchor, building swing momentum
+        const reelSpeed = 300; // pixels per second of rope shortening
+        if (web.ropeLen > web.reelTarget) {
+          web.ropeLen = Math.max(web.reelTarget, web.ropeLen - reelSpeed * dt);
+        }
       }
 
       state.onGround = false;
@@ -650,24 +680,9 @@ export default function Home() {
     } else {
       state.px += state.vx * dt;
       state.py += state.vy * dt;
-      // In freefall: angular velocity persists (flip momentum carries)
-      // Very light drag so flips complete
-      state.angularVel *= (1 - 0.15 * dt);
-      // Build angular velocity from velocity direction change in freefall
-      // When launched from a swing, the momentum creates rotation
-      const speed = Math.sqrt(state.vx * state.vx + state.vy * state.vy);
-      if (speed > 200) {
-        // Angular impulse proportional to how fast direction is changing
-        const currentAngle = Math.atan2(state.vy, state.vx);
-        const targetRot = currentAngle - Math.PI / 2; // body perpendicular to velocity
-        let diff = targetRot - state.bodyAngle;
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
-        // Strong angular impulse for visible flipping
-        if (Math.abs(diff) > 0.2) {
-          state.angularVel += diff * 3.0 * dt;
-        }
-      }
+      // In freefall: angular velocity persists from release seed
+      // Very light drag so flips complete naturally without fighting
+      state.angularVel *= (1 - 0.3 * dt); // gentle drag, won't kill a flip mid-rotation
     }
 
     // Integrate body angle from angular velocity
@@ -944,6 +959,72 @@ export default function Home() {
         ctx.moveTo(feX + 11, fy); ctx.lineTo(feX + 11, fy + 45);
         ctx.stroke();
       }
+    }
+
+    // ─── Storefront awning (short buildings) ───
+    if (b.hasAwning) {
+      const awningY = by + b.h - 28; // near bottom (street level)
+      const awningW = b.w - 6;
+      const awningH = 12;
+      // Awning body (trapezoid shape)
+      ctx.fillStyle = b.awningColor;
+      ctx.beginPath();
+      ctx.moveTo(bx + 3, awningY);
+      ctx.lineTo(bx + 3 + awningW, awningY);
+      ctx.lineTo(bx + 3 + awningW - 4, awningY + awningH);
+      ctx.lineTo(bx + 7, awningY + awningH);
+      ctx.closePath();
+      ctx.fill();
+      // Awning stripes (alternating darker)
+      ctx.strokeStyle = "rgba(0,0,0,0.3)";
+      ctx.lineWidth = 0.8;
+      const stripeCount = Math.floor(awningW / 8);
+      for (let s = 0; s < stripeCount; s++) {
+        if (s % 2 === 0) continue;
+        const sx = bx + 3 + s * 8;
+        ctx.beginPath();
+        ctx.moveTo(sx, awningY);
+        ctx.lineTo(sx - 1, awningY + awningH);
+        ctx.stroke();
+      }
+      // Awning outline
+      ctx.strokeStyle = "#000";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(bx + 3, awningY);
+      ctx.lineTo(bx + 3 + awningW, awningY);
+      ctx.lineTo(bx + 3 + awningW - 4, awningY + awningH);
+      ctx.lineTo(bx + 7, awningY + awningH);
+      ctx.closePath();
+      ctx.stroke();
+      // Storefront window (large plate glass below awning)
+      const sfWinY = awningY + awningH + 2;
+      const sfWinH = by + b.h - sfWinY - 4;
+      if (sfWinH > 5) {
+        ctx.fillStyle = "rgba(60,80,100,0.6)";
+        ctx.fillRect(bx + 6, sfWinY, b.w - 12, sfWinH);
+        // Interior warm glow
+        const intGlow = ctx.createLinearGradient(bx + 6, sfWinY, bx + 6, sfWinY + sfWinH);
+        intGlow.addColorStop(0, "rgba(255,200,100,0.15)");
+        intGlow.addColorStop(1, "rgba(255,150,50,0.05)");
+        ctx.fillStyle = intGlow;
+        ctx.fillRect(bx + 6, sfWinY, b.w - 12, sfWinH);
+        // Window outline
+        ctx.strokeStyle = "#222";
+        ctx.lineWidth = 0.8;
+        ctx.strokeRect(bx + 6, sfWinY, b.w - 12, sfWinH);
+      }
+    }
+
+    // ─── Storefront sign for short buildings (above awning) ───
+    if (b.hasAwning && b.h <= 200) {
+      const storeSignY = by + 8;
+      ctx.font = "bold 7px monospace";
+      ctx.fillStyle = b.signColor;
+      ctx.shadowColor = b.signColor;
+      ctx.shadowBlur = 6;
+      ctx.fillText(b.signText, bx + 5, storeSignY + 8);
+      ctx.shadowBlur = 0;
     }
 
     // ─── Sign (neon) with radial glow and dot halo ───
@@ -1377,36 +1458,39 @@ export default function Home() {
       }
 
       // Legs: REAL pendulum pumping based on POSITION in the arc
-      // The swing arc has three key positions:
-      //   - BOTTOM (directly below anchor): legs STRAIGHT DOWN
-      //   - TOP FORWARD (swinging forward, ahead of anchor): tight L/C shape (knees to chest)
-      //   - TOP BACKWARD (swinging back, behind anchor): legs extended BEHIND (like ski jumper)
+      // Three key positions:
+      //   - BOTTOM (directly below anchor): legs STRAIGHT DOWN (fully extended)
+      //   - TOP FORWARD (ahead of anchor): tight tuck (knees to chest)
+      //   - TOP BACKWARD (behind anchor): legs extended BEHIND (ski jumper)
       //
-      // Determine position in arc using the angle from vertical-below-anchor
-      // angle = 0 means directly below, positive = forward (right), negative = backward (left)
+      // Use swing angle from vertical AND velocity direction for smooth transitions
       const primaryWeb = webs[0];
-      const toPlayerX = px - primaryWeb.anchor.x; // positive = player is to the right of anchor
-      const toPlayerY = py - primaryWeb.anchor.y; // positive = player is below anchor
-      // Angle from straight-down (0 = hanging straight below anchor)
+      const toPlayerX = px - primaryWeb.anchor.x;
+      const toPlayerY = py - primaryWeb.anchor.y;
+      // Swing angle: 0 = directly below anchor, positive = forward (right), negative = backward (left)
       const swingAngle = Math.atan2(toPlayerX, toPlayerY); // -PI..PI, 0 = bottom
-      // Normalize: positive = forward (right of anchor), negative = backward (left of anchor)
-      // Also consider velocity to determine if approaching top or leaving it
-      const arcPhase = Math.tanh(swingAngle * 2.5); // -1..1, smooth
+      // Use raw angle (not tanh) for better range utilization
+      // Normalize to -1..1 where ±0.8rad is considered "top"
+      const normalizedAngle = Math.max(-1, Math.min(1, swingAngle / 0.8));
 
-      if (Math.abs(arcPhase) < 0.25) {
-        // BOTTOM of arc: legs STRAIGHT DOWN
-        rLegTarget = { x: 2, y: 21 };
-        lLegTarget = { x: -2, y: 21 };
-      } else if (arcPhase > 0.25) {
-        // TOP FORWARD (player is ahead/right of anchor): tight L - knees to chest
-        const tuck = (arcPhase - 0.25) / 0.75; // 0..1
-        rLegTarget = { x: 2 + tuck * 10, y: 8 + (1 - tuck) * 6 }; // knees come up and forward
-        lLegTarget = { x: -2 + tuck * 10, y: 8 + (1 - tuck) * 6 };
+      // Smooth interpolation between three poses
+      if (normalizedAngle > 0.3) {
+        // TOP FORWARD: tight tuck - knees come UP and FORWARD toward chest
+        const t = Math.min(1, (normalizedAngle - 0.3) / 0.7); // 0..1
+        // Legs go from slightly forward to fully tucked
+        rLegTarget = { x: 4 + t * 12, y: 6 - t * 2 }; // knees high and forward
+        lLegTarget = { x: 0 + t * 12, y: 8 - t * 2 };
+      } else if (normalizedAngle < -0.3) {
+        // TOP BACKWARD: legs extend BEHIND and DOWN (ski jumper / trail behind)
+        const t = Math.min(1, (-normalizedAngle - 0.3) / 0.7); // 0..1
+        rLegTarget = { x: 2 - t * 14, y: 16 + t * 8 }; // legs go back and down
+        lLegTarget = { x: -2 - t * 14, y: 18 + t * 8 };
       } else {
-        // TOP BACKWARD (player is behind/left of anchor): legs extend BEHIND (backward)
-        const extend = (-arcPhase - 0.25) / 0.75; // 0..1
-        rLegTarget = { x: 2 - extend * 8, y: 14 + extend * 7 }; // legs go back and down
-        lLegTarget = { x: -2 - extend * 8, y: 14 + extend * 7 };
+        // BOTTOM of arc: legs STRAIGHT DOWN (fully extended, together)
+        // Blend smoothly from either side
+        const t = Math.abs(normalizedAngle) / 0.3; // 0 at dead bottom, 1 at transition
+        rLegTarget = { x: 2 + t * 2, y: 22 - t * 2 };
+        lLegTarget = { x: -2 - t * 2, y: 22 - t * 2 };
       }
     } else {
       // FREEFALL: Arms UP and OUT (reaching to shoot), legs straight/together
@@ -2205,18 +2289,16 @@ export default function Home() {
       const dy = state.py - web.anchor.y;
       const dist = Math.sqrt(dx * dx + dy * dy);
       if (dist > 1) {
-        // Tangential velocity = cross product of (rope direction) x (velocity)
         const nx = dx / dist;
         const ny = dy / dist;
         // Cross product in 2D: vx*ny - vy*nx gives tangential speed (signed)
         const tangentialSpeed = state.vx * ny - state.vy * nx;
-        // Convert to angular velocity: omega = v_tangential / radius
-        // Scale it up for visible flipping
-        state.angularVel = (tangentialSpeed / dist) * 2.5;
+        // Strong multiplier: big swings = big flips (5x for visible 360s)
+        state.angularVel = (tangentialSpeed / dist) * 5.0;
       }
       state.webs = [];
-      state.vy -= 80;
-      state.vx *= 1.1;
+      state.vy -= 120; // Stronger upward boost on release
+      state.vx *= 1.15;
       sfx.webRelease();
       for (let i = 0; i < 6; i++) {
         state.particles.push({
@@ -2240,7 +2322,7 @@ export default function Home() {
         const nx = dx / dist;
         const ny = dy / dist;
         const tangentialSpeed = state.vx * ny - state.vy * nx;
-        state.angularVel += (tangentialSpeed / dist) * 1.5;
+        state.angularVel += (tangentialSpeed / dist) * 3.0;
       }
       state.webs.shift();
       sfx.webRelease();
@@ -2260,7 +2342,9 @@ export default function Home() {
       // Assign hand: use whichever hand is NOT already holding a web
       const usedHands = state.webs.map(w => w.hand);
       const hand: "right" | "left" = usedHands.includes("right") ? "left" : "right";
-      state.webs.push({ anchor: grapple, ropeLen: dist, age: 0, hand });
+      // Reel target: shorten rope to 40% of initial length for upward momentum
+      const reelTarget = Math.max(ROPE_MIN, dist * 0.4);
+      state.webs.push({ anchor: grapple, ropeLen: dist, reelTarget, age: 0, hand });
       sfx.webShoot();
       for (let i = 0; i < 4; i++) {
         state.particles.push({
