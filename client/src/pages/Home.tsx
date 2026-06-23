@@ -614,18 +614,27 @@ export default function Home() {
       state.onGround = false;
       state.swingPhase += dt * 3;
 
-      // While attached to web: NO flipping. Body hangs from rope INSTANTLY.
-      // Body always points away from anchor (feet down = hanging naturally)
+      // While attached to web: body orientation combines hanging + lean toward travel direction
+      // The web-holding arm should be the LEADING arm (facing direction of travel)
       if (state.webs.length > 0) {
         const web = state.webs[0];
         const dx = state.px - web.anchor.x;
         const dy = state.py - web.anchor.y;
         const dist = Math.sqrt(dx * dx + dy * dy);
         if (dist > 1) {
-          // Body points away from anchor: atan2(player - anchor) - PI/2
-          // This means: when directly below anchor, body is upright (0)
-          // When to the right of anchor, body leans right, etc.
-          state.bodyAngle = Math.atan2(dy, dx) - Math.PI / 2;
+          // Base: hang from rope (feet away from anchor)
+          const hangAngle = Math.atan2(dy, dx) - Math.PI / 2;
+          // Lean: tilt body toward velocity direction so web arm leads
+          // When moving right fast, lean right (positive rotation)
+          // When moving left fast, lean left (negative rotation)
+          const speed = Math.sqrt(state.vx * state.vx + state.vy * state.vy);
+          const velAngle = Math.atan2(state.vy, state.vx);
+          // Lean amount scales with speed (more speed = more lean)
+          const leanAmount = Math.min(speed / 600, 0.6);
+          // Blend hang angle with velocity-based lean
+          // At low speed: mostly hang. At high speed: lean into travel direction
+          let targetAngle = hangAngle + Math.sin(velAngle - hangAngle) * leanAmount;
+          state.bodyAngle = targetAngle;
         }
         // Kill angular velocity while attached (rope prevents spinning)
         state.angularVel = 0;
@@ -1345,38 +1354,37 @@ export default function Home() {
         lArmTarget = { x: -6, y: -4 + Math.sin(swingPhase * 0.6) * 3 };
       }
 
-      // Legs: REAL pendulum pumping, phase-locked to swing position
-      // Determine swing phase from position relative to anchor:
-      //   - Downswing (moving away from anchor horizontally): EXTEND legs forward (L-shape)
-      //   - Upswing (moving toward anchor): TUCK knees to chest
+      // Legs: REAL pendulum pumping based on POSITION in the arc
+      // The swing arc has three key positions:
+      //   - BOTTOM (directly below anchor): legs STRAIGHT DOWN
+      //   - TOP FORWARD (swinging forward, ahead of anchor): tight L/C shape (knees to chest)
+      //   - TOP BACKWARD (swinging back, behind anchor): legs extended BEHIND (like ski jumper)
+      //
+      // Determine position in arc using the angle from vertical-below-anchor
+      // angle = 0 means directly below, positive = forward (right), negative = backward (left)
       const primaryWeb = webs[0];
-      const toAnchorX = primaryWeb.anchor.x - px;
-      const toAnchorY = primaryWeb.anchor.y - py;
-      // Swing phase: dot product of velocity with tangent direction
-      // Tangent is perpendicular to rope: (-ny, nx) where n = normalized rope
-      const ropeDist = Math.sqrt(toAnchorX * toAnchorX + toAnchorY * toAnchorY);
-      const ropeNx = toAnchorX / (ropeDist || 1);
-      const ropeNy = toAnchorY / (ropeDist || 1);
-      // Tangential velocity (positive = swinging forward/right)
-      const tangVel = vx * (-ropeNy) + vy * ropeNx;
-      // Normalize to -1..1 range for smooth blending
-      const pumpPhase = Math.tanh(tangVel / 300); // -1 = swinging back, +1 = swinging forward
+      const toPlayerX = px - primaryWeb.anchor.x; // positive = player is to the right of anchor
+      const toPlayerY = py - primaryWeb.anchor.y; // positive = player is below anchor
+      // Angle from straight-down (0 = hanging straight below anchor)
+      const swingAngle = Math.atan2(toPlayerX, toPlayerY); // -PI..PI, 0 = bottom
+      // Normalize: positive = forward (right of anchor), negative = backward (left of anchor)
+      // Also consider velocity to determine if approaching top or leaving it
+      const arcPhase = Math.tanh(swingAngle * 2.5); // -1..1, smooth
 
-      if (pumpPhase > 0.1) {
-        // DOWNSWING / swinging forward: extend legs forward (L-shape with body)
-        // Legs go straight out in front, making the body + legs form an L
-        const extend = pumpPhase; // 0..1
-        rLegTarget = { x: 2 + extend * 12, y: 12 + (1 - extend) * 8 };
-        lLegTarget = { x: -2 + extend * 12, y: 12 + (1 - extend) * 8 };
-      } else if (pumpPhase < -0.1) {
-        // UPSWING / swinging back: tuck knees to chest
-        const tuck = -pumpPhase; // 0..1
-        rLegTarget = { x: 2 - tuck * 4, y: 8 + (1 - tuck) * 12 };
-        lLegTarget = { x: -2 - tuck * 4, y: 8 + (1 - tuck) * 12 };
+      if (Math.abs(arcPhase) < 0.25) {
+        // BOTTOM of arc: legs STRAIGHT DOWN
+        rLegTarget = { x: 2, y: 21 };
+        lLegTarget = { x: -2, y: 21 };
+      } else if (arcPhase > 0.25) {
+        // TOP FORWARD (player is ahead/right of anchor): tight L - knees to chest
+        const tuck = (arcPhase - 0.25) / 0.75; // 0..1
+        rLegTarget = { x: 2 + tuck * 10, y: 8 + (1 - tuck) * 6 }; // knees come up and forward
+        lLegTarget = { x: -2 + tuck * 10, y: 8 + (1 - tuck) * 6 };
       } else {
-        // Neutral (at bottom of arc): legs hang naturally
-        rLegTarget = { x: 2, y: 20 };
-        lLegTarget = { x: -2, y: 20 };
+        // TOP BACKWARD (player is behind/left of anchor): legs extend BEHIND (backward)
+        const extend = (-arcPhase - 0.25) / 0.75; // 0..1
+        rLegTarget = { x: 2 - extend * 8, y: 14 + extend * 7 }; // legs go back and down
+        lLegTarget = { x: -2 - extend * 8, y: 14 + extend * 7 };
       }
     } else {
       // FREEFALL: Arms UP and OUT (reaching to shoot), legs straight/together
