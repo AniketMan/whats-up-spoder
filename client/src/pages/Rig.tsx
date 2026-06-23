@@ -126,10 +126,10 @@ type PosePreset = "idle" | "swing_bottom" | "swing_forward" | "swing_back" | "fr
 const POSE_PRESETS: Record<Exclude<PosePreset, "custom">, {
   rArm: V2; lArm: V2; rLeg: V2; lLeg: V2; bodyAngle: number; label: string;
 }> = {
-  idle: { rArm: { x: 8, y: 8 }, lArm: { x: -8, y: 8 }, rLeg: { x: 2.5, y: 20 }, lLeg: { x: -2.5, y: 20 }, bodyAngle: 0, label: "Idle" },
-  swing_bottom: { rArm: { x: 14, y: -14 }, lArm: { x: -6, y: -4 }, rLeg: { x: 2, y: 22 }, lLeg: { x: -2, y: 22 }, bodyAngle: 0, label: "Swing Bottom" },
-  swing_forward: { rArm: { x: 14, y: -14 }, lArm: { x: -6, y: -4 }, rLeg: { x: 16, y: 4 }, lLeg: { x: 12, y: 6 }, bodyAngle: 0.3, label: "Swing Fwd" },
-  swing_back: { rArm: { x: 14, y: -18 }, lArm: { x: -6, y: -4 }, rLeg: { x: -12, y: 24 }, lLeg: { x: -14, y: 26 }, bodyAngle: -0.2, label: "Swing Back" },
+  idle: { rArm: { x: 11, y: 7 }, lArm: { x: -11, y: 7 }, rLeg: { x: 7, y: 31 }, lLeg: { x: -7, y: 31 }, bodyAngle: 0, label: "Idle" },
+  swing_bottom: { rArm: { x: 14, y: -14 }, lArm: { x: -6, y: -4 }, rLeg: { x: -6, y: 34 }, lLeg: { x: -16, y: 31 }, bodyAngle: 0, label: "Swing Bottom" },
+  swing_forward: { rArm: { x: 14, y: -14 }, lArm: { x: -6, y: -4 }, rLeg: { x: 31, y: 6 }, lLeg: { x: 20, y: 12 }, bodyAngle: 0.3, label: "Swing Fwd" },
+  swing_back: { rArm: { x: 14, y: -18 }, lArm: { x: -13, y: -1 }, rLeg: { x: -8, y: 16 }, lLeg: { x: -20, y: 25 }, bodyAngle: -0.2, label: "Swing Back" },
   freefall: { rArm: { x: 10, y: -14 }, lArm: { x: -10, y: -14 }, rLeg: { x: 2, y: 21 }, lLeg: { x: -2, y: 21 }, bodyAngle: 0.5, label: "Freefall" },
 };
 
@@ -143,10 +143,10 @@ export default function Rig() {
   const [forearm, setForearm] = useState(8);
   const [thigh, setThigh] = useState(11);
   const [shin, setShin] = useState(10);
-  const [rArmTarget, setRArmTarget] = useState<V2>({ x: 8, y: 8 });
-  const [lArmTarget, setLArmTarget] = useState<V2>({ x: -8, y: 8 });
-  const [rLegTarget, setRLegTarget] = useState<V2>({ x: 2.5, y: 20 });
-  const [lLegTarget, setLLegTarget] = useState<V2>({ x: -2.5, y: 20 });
+  const [rArmTarget, setRArmTarget] = useState<V2>({ x: 11, y: 7 });
+  const [lArmTarget, setLArmTarget] = useState<V2>({ x: -11, y: 7 });
+  const [rLegTarget, setRLegTarget] = useState<V2>({ x: 7, y: 31 });
+  const [lLegTarget, setLLegTarget] = useState<V2>({ x: -7, y: 31 });
   const [showBones, setShowBones] = useState(true);
   const [showJoints, setShowJoints] = useState(true);
   const [showTargets, setShowTargets] = useState(true);
@@ -324,13 +324,15 @@ export default function Rig() {
       ctx.beginPath(); ctx.arc(rLeg.end.x, rLeg.end.y, 3, 0, Math.PI * 2); ctx.stroke();
       ctx.beginPath(); ctx.arc(lLeg.end.x, lLeg.end.y, 3, 0, Math.PI * 2); ctx.stroke();
 
-      // Feet (red boots)
+      // Feet (red boots) - oriented toward direction from knee to foot
+      const rFootAngle = Math.atan2(rLeg.end.y - rLeg.joint.y, rLeg.end.x - rLeg.joint.x);
+      const lFootAngle = Math.atan2(lLeg.end.y - lLeg.joint.y, lLeg.end.x - lLeg.joint.x);
       ctx.fillStyle = "#cc0000";
-      ctx.beginPath(); ctx.ellipse(rLeg.end.x + 1, rLeg.end.y + 1, 4, 2.5, 0.1, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.ellipse(lLeg.end.x + 1, lLeg.end.y + 1, 4, 2.5, -0.1, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(rLeg.end.x + Math.cos(rFootAngle), rLeg.end.y + Math.sin(rFootAngle), 4, 2.5, rFootAngle, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(lLeg.end.x + Math.cos(lFootAngle), lLeg.end.y + Math.sin(lFootAngle), 4, 2.5, lFootAngle, 0, Math.PI * 2); ctx.fill();
       ctx.strokeStyle = "#000"; ctx.lineWidth = 0.8;
-      ctx.beginPath(); ctx.ellipse(rLeg.end.x + 1, rLeg.end.y + 1, 4, 2.5, 0.1, 0, Math.PI * 2); ctx.stroke();
-      ctx.beginPath(); ctx.ellipse(lLeg.end.x + 1, lLeg.end.y + 1, 4, 2.5, -0.1, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(rLeg.end.x + Math.cos(rFootAngle), rLeg.end.y + Math.sin(rFootAngle), 4, 2.5, rFootAngle, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(lLeg.end.x + Math.cos(lFootAngle), lLeg.end.y + Math.sin(lFootAngle), 4, 2.5, lFootAngle, 0, Math.PI * 2); ctx.stroke();
 
       // Torso
       ctx.save();

@@ -1423,12 +1423,12 @@ export default function Home() {
 
     if (onGround) {
       const wk = walkPhase;
-      // Arms: natural run swing
-      rArmTarget = { x: 4 + Math.sin(wk) * 4, y: 6 + Math.abs(Math.cos(wk)) * 2 };
-      lArmTarget = { x: -4 - Math.sin(wk) * 4, y: 6 + Math.abs(Math.cos(wk + Math.PI)) * 2 };
-      // Legs: stride forward/back
-      rLegTarget = { x: 2.5 + Math.sin(wk) * 6, y: 20 };
-      lLegTarget = { x: -2.5 - Math.sin(wk) * 6, y: 20 };
+      // Arms: natural run swing (idle base: arms at sides, x:11/y:7)
+      rArmTarget = { x: 11 + Math.sin(wk) * 4, y: 7 + Math.abs(Math.cos(wk)) * 2 };
+      lArmTarget = { x: -11 - Math.sin(wk) * 4, y: 7 + Math.abs(Math.cos(wk + Math.PI)) * 2 };
+      // Legs: stride forward/back (idle base: wider stance, x:7/y:31)
+      rLegTarget = { x: 7 + Math.sin(wk) * 6, y: 31 };
+      lLegTarget = { x: -7 - Math.sin(wk) * 6, y: 31 };
     } else if (webs.length > 0) {
       // SWINGING: Arms reach FULLY toward their web anchors
       // The arm IK target is placed at max reach distance in the direction of the anchor
@@ -1444,8 +1444,8 @@ export default function Home() {
         const dir = Math.atan2(rWeb.anchor.y - py, rWeb.anchor.x - px) - bodyRot;
         rArmTarget = { x: rShoulder.x + Math.cos(dir) * armReach, y: rShoulder.y + Math.sin(dir) * armReach };
       } else {
-        // No right web: free arm trails back (heroic pose)
-        rArmTarget = { x: 6, y: -4 + Math.sin(swingPhase * 0.5) * 3 };
+        // No right web: free arm hangs at side/slightly back (never goes above shoulder)
+        rArmTarget = { x: 13, y: -1 + Math.sin(swingPhase * 0.5) * 2 };
       }
 
       if (lWeb) {
@@ -1453,8 +1453,8 @@ export default function Home() {
         const dir = Math.atan2(lWeb.anchor.y - py, lWeb.anchor.x - px) - bodyRot;
         lArmTarget = { x: lShoulder.x + Math.cos(dir) * armReach, y: lShoulder.y + Math.sin(dir) * armReach };
       } else {
-        // No left web: free arm trails back
-        lArmTarget = { x: -6, y: -4 + Math.sin(swingPhase * 0.6) * 3 };
+        // No left web: free arm hangs at side/slightly back (never goes above shoulder)
+        lArmTarget = { x: -13, y: -1 + Math.sin(swingPhase * 0.6) * 2 };
       }
 
       // Legs: REAL pendulum pumping based on POSITION in the arc
@@ -1473,24 +1473,32 @@ export default function Home() {
       // Normalize to -1..1 where ±0.8rad is considered "top"
       const normalizedAngle = Math.max(-1, Math.min(1, swingAngle / 0.8));
 
-      // Smooth interpolation between three poses
-      if (normalizedAngle > 0.3) {
-        // TOP FORWARD: tight tuck - knees come UP and FORWARD toward chest
-        const t = Math.min(1, (normalizedAngle - 0.3) / 0.7); // 0..1
-        // Legs go from slightly forward to fully tucked
-        rLegTarget = { x: 4 + t * 12, y: 6 - t * 2 }; // knees high and forward
-        lLegTarget = { x: 0 + t * 12, y: 8 - t * 2 };
-      } else if (normalizedAngle < -0.3) {
-        // TOP BACKWARD: legs extend BEHIND and DOWN (ski jumper / trail behind)
-        const t = Math.min(1, (-normalizedAngle - 0.3) / 0.7); // 0..1
-        rLegTarget = { x: 2 - t * 14, y: 16 + t * 8 }; // legs go back and down
-        lLegTarget = { x: -2 - t * 14, y: 18 + t * 8 };
+      // Key pose targets (from rig inspector):
+      //   BOTTOM: RL(-6, 34) LL(-16, 31) — legs trailing behind/below
+      //   FORWARD: RL(31, 6) LL(20, 12) — legs kicked forward
+      //   BACK: RL(-8, 16) LL(-20, 25) — legs trailing behind
+      // Smooth interpolation using normalizedAngle as blend factor
+      const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
+
+      if (normalizedAngle > 0.15) {
+        // BOTTOM -> FORWARD: blend from bottom pose to forward pose
+        const t = Math.min(1, (normalizedAngle - 0.15) / 0.85);
+        // Ease-in-out for fluid motion
+        const st = t * t * (3 - 2 * t);
+        rLegTarget = { x: lerp(-6, 31, st), y: lerp(34, 6, st) };
+        lLegTarget = { x: lerp(-16, 20, st), y: lerp(31, 12, st) };
+      } else if (normalizedAngle < -0.15) {
+        // BOTTOM -> BACK: blend from bottom pose to back pose
+        const t = Math.min(1, (-normalizedAngle - 0.15) / 0.85);
+        const st = t * t * (3 - 2 * t);
+        rLegTarget = { x: lerp(-6, -8, st), y: lerp(34, 16, st) };
+        lLegTarget = { x: lerp(-16, -20, st), y: lerp(31, 25, st) };
       } else {
-        // BOTTOM of arc: legs STRAIGHT DOWN (fully extended, together)
-        // Blend smoothly from either side
-        const t = Math.abs(normalizedAngle) / 0.3; // 0 at dead bottom, 1 at transition
-        rLegTarget = { x: 2 + t * 2, y: 22 - t * 2 };
-        lLegTarget = { x: -2 - t * 2, y: 22 - t * 2 };
+        // BOTTOM of arc: dead center pose
+        // Slight blend toward whichever side we're leaning
+        const t = normalizedAngle / 0.15; // -1..1
+        rLegTarget = { x: -6, y: 34 };
+        lLegTarget = { x: -16, y: 31 };
       }
     } else {
       // FREEFALL: Arms UP and OUT (reaching to shoot), legs straight/together
@@ -1528,9 +1536,10 @@ export default function Home() {
       if (isRight) {
         clampedAngle = Math.max(-2.6, Math.min(1.6, angle));
       } else {
-        // Left arm: flip logic. Valid range is roughly 1.5 to PI, and -PI to -0.4
+        // Left arm: valid range prevents going behind head
+        // Clamp to roughly 1.5 to PI and -PI to -0.8 (tighter upper bound)
         if (angle > 0 && angle < 1.5) clampedAngle = 1.5;
-        if (angle < 0 && angle > -0.4) clampedAngle = -0.4;
+        if (angle < 0 && angle > -0.8) clampedAngle = -0.8;
       }
       return { x: shoulder.x + Math.cos(clampedAngle) * dist, y: shoulder.y + Math.sin(clampedAngle) * dist };
     };
@@ -1629,13 +1638,15 @@ export default function Home() {
     ctx.beginPath(); ctx.arc(rLeg.end.x, rLeg.end.y, 3, 0, Math.PI * 2); ctx.stroke();
     ctx.beginPath(); ctx.arc(lLeg.end.x, lLeg.end.y, 3, 0, Math.PI * 2); ctx.stroke();
 
-    // Feet (red boots)
+    // Feet (red boots) - oriented toward direction from knee to foot
+    const rFootAngle = Math.atan2(rLeg.end.y - rLeg.joint.y, rLeg.end.x - rLeg.joint.x);
+    const lFootAngle = Math.atan2(lLeg.end.y - lLeg.joint.y, lLeg.end.x - lLeg.joint.x);
     ctx.fillStyle = "#cc0000";
-    ctx.beginPath(); ctx.ellipse(rLeg.end.x + 1, rLeg.end.y + 1, 4, 2.5, 0.1, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.ellipse(lLeg.end.x + 1, lLeg.end.y + 1, 4, 2.5, -0.1, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(rLeg.end.x + Math.cos(rFootAngle) * 1, rLeg.end.y + Math.sin(rFootAngle) * 1, 4, 2.5, rFootAngle, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(lLeg.end.x + Math.cos(lFootAngle) * 1, lLeg.end.y + Math.sin(lFootAngle) * 1, 4, 2.5, lFootAngle, 0, Math.PI * 2); ctx.fill();
     ctx.strokeStyle = "#000"; ctx.lineWidth = 0.8;
-    ctx.beginPath(); ctx.ellipse(rLeg.end.x + 1, rLeg.end.y + 1, 4, 2.5, 0.1, 0, Math.PI * 2); ctx.stroke();
-    ctx.beginPath(); ctx.ellipse(lLeg.end.x + 1, lLeg.end.y + 1, 4, 2.5, -0.1, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(rLeg.end.x + Math.cos(rFootAngle) * 1, rLeg.end.y + Math.sin(rFootAngle) * 1, 4, 2.5, rFootAngle, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(lLeg.end.x + Math.cos(lFootAngle) * 1, lLeg.end.y + Math.sin(lFootAngle) * 1, 4, 2.5, lFootAngle, 0, Math.PI * 2); ctx.stroke();
 
     // ─── Torso (red with spider emblem) ───
     ctx.save();
