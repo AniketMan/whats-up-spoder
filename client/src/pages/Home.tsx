@@ -823,10 +823,10 @@ export default function Home() {
     ctx.globalAlpha = 1;
 
     // ─── Diagonal hatching (shadow side = LEFT, where light doesn't reach) ───
-    drawDiagonalHatch(ctx, bx, by, b.w * 0.35, b.h, 0.4, 5);
+    drawDiagonalHatch(ctx, bx, by, b.w * 0.35, b.h, 0.35, 3.5);
 
     // ─── Ben-Day dots (highlight side = RIGHT, where moonlight hits) ───
-    drawBenDayDots(ctx, bx + b.w * 0.55, by, b.w * 0.45, b.h, 2.5, 8, "rgba(255,255,255,0.08)")
+    drawBenDayDots(ctx, bx + b.w * 0.55, by, b.w * 0.45, b.h, 1.8, 6, "rgba(255,255,255,0.07)")
 
     // ─── Ink outline ───
     ctx.strokeStyle = "#000";
@@ -1142,15 +1142,19 @@ export default function Home() {
         // Pole (fill)
         ctx.fillStyle = "#333";
         ctx.fillRect(px - 1.5, py - 70, 3, 70);
+        // Form-defining hatching on pole (left side = shadow, defines cylindrical form)
+        drawDiagonalHatch(ctx, px - 1.5, py - 70, 1.5, 70, 0.3, 2);
         // Arm
         ctx.fillRect(px, py - 72, 12, 2.5);
-        // Lamp housing (multi-layer)
+        // Lamp housing (multi-layer glow)
         ctx.fillStyle = "rgba(255,220,100,0.15)";
         ctx.beginPath(); ctx.arc(px + 12, py - 72, 14, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = "rgba(255,220,100,0.3)";
         ctx.beginPath(); ctx.arc(px + 12, py - 72, 8, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = prop.color;
         ctx.beginPath(); ctx.arc(px + 12, py - 72, 4, 0, Math.PI * 2); ctx.fill();
+        // Ben-Day dots define the spherical light glow (cluster at center, fade outward)
+        drawBenDayDots(ctx, px + 4, py - 80, 16, 16, 1.2, 3, "rgba(255,220,100,0.12)");
         // Ink outline
         ctx.strokeStyle = "#000";
         ctx.lineWidth = 1.5;
@@ -1171,6 +1175,10 @@ export default function Home() {
           c.closePath();
         };
         drawCelShape(ctx, shape, prop.color, "#000", 2);
+        // Form hatching: left side defines the cylinder's shadow
+        drawDiagonalHatch(ctx, px - 4, py - 16, 3, 16, 0.4, 2);
+        // Highlight dots on right side define the curved lit surface
+        drawBenDayDots(ctx, px + 1, py - 14, 4, 12, 0.8, 2.5, "rgba(255,100,100,0.12)");
         break;
       }
       case "car": {
@@ -1181,10 +1189,10 @@ export default function Home() {
         ctx.fillStyle = prop.color;
         ctx.fillRect(px - 20, py - 12, 40, 10);
         ctx.fillRect(px - 12, py - 19, 24, 8);
-        // Ditko hatching on shadow side of car
-        drawDiagonalHatch(ctx, px - 20, py - 12, 15, 10, 0.35, 3);
-        // Ben-Day dots on highlight side
-        drawBenDayDots(ctx, px + 5, py - 19, 15, 8, 1.2, 4, "rgba(255,255,255,0.1)");
+        // Form hatching on shadow side (left = receding plane)
+        drawDiagonalHatch(ctx, px - 20, py - 12, 12, 10, 0.3, 2.5);
+        // Dots on highlight side (right = lit surface, defines car body curve)
+        drawBenDayDots(ctx, px + 5, py - 19, 12, 7, 0.9, 3, "rgba(255,255,255,0.09)");
         // Outline
         ctx.strokeStyle = "#000";
         ctx.lineWidth = 1.5;
@@ -1226,10 +1234,10 @@ export default function Home() {
         drawDiagonalHatch(ctx, px - 2, py - 30, 4, 30, 0.4, 2);
         ctx.fillStyle = prop.color;
         ctx.beginPath(); ctx.arc(px, py - 40, 14, 0, Math.PI * 2); ctx.fill();
-        // Ben-Day dots on tree canopy (highlight)
-        drawBenDayDots(ctx, px - 5, py - 52, 14, 14, 1.5, 4, "rgba(100,255,100,0.08)");
-        // Hatching on shadow side of canopy
-        drawDiagonalHatch(ctx, px - 14, py - 54, 10, 20, 0.3, 3);
+        // Ben-Day dots on canopy highlight (upper-right = lit sphere surface)
+        drawBenDayDots(ctx, px - 2, py - 52, 12, 12, 1.2, 3.5, "rgba(100,255,100,0.09)");
+        // Hatching on canopy shadow (lower-left = receding sphere surface)
+        drawDiagonalHatch(ctx, px - 14, py - 48, 10, 16, 0.3, 2.5);
         ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5;
         ctx.beginPath(); ctx.arc(px, py - 40, 14, 0, Math.PI * 2); ctx.stroke();
         break;
@@ -1238,9 +1246,13 @@ export default function Home() {
         ctx.fillStyle = prop.color;
         ctx.fillRect(px - 12, py - 10, 24, 3);
         ctx.fillRect(px - 12, py - 16, 24, 3);
+        // Form hatching on seat underside (shadow defines depth)
+        drawDiagonalHatch(ctx, px - 12, py - 10, 24, 3, 0.3, 2);
         ctx.fillStyle = "#222";
         ctx.fillRect(px - 10, py - 10, 2, 10);
         ctx.fillRect(px + 8, py - 10, 2, 10);
+        // Dots on seat top (lit surface)
+        drawBenDayDots(ctx, px - 10, py - 16, 20, 3, 0.6, 2.5, "rgba(255,255,255,0.08)");
         ctx.strokeStyle = "#000"; ctx.lineWidth = 1;
         ctx.strokeRect(px - 12, py - 16, 24, 9);
         break;
@@ -1250,6 +1262,10 @@ export default function Home() {
         ctx.fillRect(px - 5 + 2, py - 16 + 2, 10, 16);
         ctx.fillStyle = prop.color;
         ctx.fillRect(px - 5, py - 16, 10, 16);
+        // Form hatching on left side (cylindrical shadow)
+        drawDiagonalHatch(ctx, px - 5, py - 16, 4, 16, 0.35, 2);
+        // Dots on right side (lit curved surface)
+        drawBenDayDots(ctx, px + 1, py - 14, 4, 12, 0.7, 2.5, "rgba(255,255,255,0.08)");
         ctx.fillStyle = "#333";
         ctx.fillRect(px - 6, py - 18, 12, 3);
         ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5;
@@ -1480,9 +1496,9 @@ export default function Home() {
     ctx.beginPath();
     ctx.ellipse(5.5, 0, 2, 8, -0.1, 0, Math.PI * 2); ctx.fill();
     // Diagonal hatching on shadow side
-    drawDiagonalHatch(ctx, -6.5, -11, 6, 22, 0.35, 3);
+    drawDiagonalHatch(ctx, -6.5, -11, 6, 22, 0.3, 2.5);
     // Ben-Day dots on highlight
-    drawBenDayDots(ctx, 0, -11, 6.5, 22, 1, 4, "rgba(255,100,100,0.12)");
+    drawBenDayDots(ctx, 0, -11, 6.5, 22, 0.8, 3, "rgba(255,100,100,0.1)");
     // Web pattern (horizontal rings + vertical radials)
     ctx.strokeStyle = "rgba(0,0,0,0.4)";
     ctx.lineWidth = 0.35;
@@ -1551,7 +1567,7 @@ export default function Home() {
     ctx.fillStyle = "#cc0000";
     ctx.beginPath(); ctx.ellipse(0, -14, 5.5, 6.5, 0, 0, Math.PI * 2); ctx.fill();
     // Hatching on left side of head
-    drawDiagonalHatch(ctx, -5.5, -20.5, 5, 13, 0.25, 2.5);
+    drawDiagonalHatch(ctx, -5.5, -20.5, 5, 13, 0.25, 2);
     // Web pattern (radial lines from between eyes)
     ctx.strokeStyle = "rgba(0,0,0,0.4)";
     ctx.lineWidth = 0.35;
@@ -1692,7 +1708,7 @@ export default function Home() {
       ctx.fillRect(midX, midY, midW, midH);
 
       // Shadow hatching (left side)
-      drawDiagonalHatch(ctx, midX, midY, midW * 0.3, midH, 0.2, 5);
+      drawDiagonalHatch(ctx, midX, midY, midW * 0.3, midH, 0.2, 3.5);
 
       // Window grid (world-space anchored to building)
       ctx.globalAlpha = 0.8;
@@ -1818,8 +1834,10 @@ export default function Home() {
       ctx.fillRect(cx - car.w / 2 + roofInset, laneY - car.h - 6, car.w - roofInset * 2, 6);
 
       // Ditko treatment on traffic cars
-      drawDiagonalHatch(ctx, cx - car.w / 2, laneY - car.h, car.w * 0.3, car.h, 0.3, 2.5);
-      drawBenDayDots(ctx, cx + car.w * 0.1, laneY - car.h, car.w * 0.3, car.h, 1, 3.5, "rgba(255,255,255,0.08)");
+      // Form hatching on shadow side (defines receding left plane)
+      drawDiagonalHatch(ctx, cx - car.w / 2, laneY - car.h, car.w * 0.25, car.h, 0.25, 2);
+      // Dots on highlight side (defines lit right surface curve)
+      drawBenDayDots(ctx, cx + car.w * 0.15, laneY - car.h, car.w * 0.25, car.h, 0.8, 3, "rgba(255,255,255,0.07)");
 
       // Windshield
       ctx.fillStyle = "rgba(80,160,220,0.6)";

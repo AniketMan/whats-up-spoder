@@ -2,6 +2,14 @@
 
 ## Current Pass
 
+### Dots/Lines Size & Form
+- [x] Reduce Ben-Day dot radius and spacing globally (slightly smaller)
+- [x] Reduce hatching line spacing globally (slightly tighter)
+- [x] Dots/lines must define 3D FORM: indicate depth, curvature, receding planes
+- [x] Apply form-defining treatment to ALL objects: cars, trees, hydrants, lamps, mailboxes
+- [x] Hatching wraps around curved surfaces (not just flat rectangles)
+- [x] Dots cluster on lit curved surfaces, fade into shadow side
+
 ### Web Anchor
 - [ ] Anchor stays FIXED at its point - rope only shortens from player side (not both ends)
 - [ ] Web reel-in should pull player UP toward anchor, not move anchor down
