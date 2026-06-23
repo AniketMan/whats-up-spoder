@@ -1,35 +1,31 @@
 # Spider-Man Swing Game - TODO
 
-## Physics / Gameplay
-- [x] Flip momentum: body should actually flip when launched upward then falls back down (full 360 rotation possible)
-- [ ] Webs act like ropes not sticks (DONE in previous pass - verify it works)
-- [ ] Character should RUN on ground, not float above it (DONE - feetOffset fix)
-- [ ] Two webs = both arms spread toward anchors (DONE - verify)
+## Web / Arm Connection (CRITICAL)
+- [x] Webs originate FROM THE HANDS (not body center)
+- [x] Arm IK target = web anchor point when holding a web (arm fully extended toward anchor)
+- [x] Arm only bends if anchor is closer than arm length
+- [x] Right hand = web[0], Left hand = web[1]
+- [x] Two webs = both arms fully extended toward their respective anchors (spread eagle)
 
-## Grapple Points
-- [x] Points should be ON buildings (rooftop edges, fire escapes, ledges) - NOT above them in the sky
+## Physics / Flip
+- [x] Flipping ONLY happens when NO webs are active (rope prevents flipping)
+- [x] Body hangs naturally from rope when web is attached (aligned with rope direction)
+- [x] Flip momentum carries in freefall (angularVel system)
 
-## Building Visuals
-- [x] Building surfaces need texture/jitter - like a messy brush went over them, color variation
-- [x] Window lights should glow like the lamp lights do (radial glow, not flat colored rects)
-- [x] Near-layer buildings need the same dot/line treatment as everything else
+## Legs During Swing
+- [x] Legs pump forward/backward during swing (like a kid on a swing)
+- [x] Legs not just dangling - they actively show momentum generation
 
-## Ditko / Spider-Verse Style
-- [x] Diagonal hatching on MORE objects: cars, street props, character limbs, ground
-- [x] Ben-Day dots on MORE objects: cars, lamps, character, highlights everywhere
-- [x] All materials should have procedural texture/messiness
-- [ ] Hatching fades smoothly (no hard edge) - DONE previous pass
-- [ ] Dots shrink to nothing at boundary - DONE previous pass
+## Freefall Pose
+- [x] Arms UP/OUT (reaching to shoot or flailing) - NOT bent/tucked
+- [x] Legs together/straight or slightly spread - NOT tucked like sitting
+- [x] Distinct from swing pose - reads as "falling through air"
 
-## Specific Buildings
-- [x] Sanctum Sanctorum: accurate brownstone, round Seal of Vishanti window, pointed Victorian roof, ornate details
-
-## Character
-- [ ] Arms IK: shoulder constraints prevent criss-cross (DONE)
-- [ ] Legs IK: knees bend forward, tuck up during swing (DONE - verify)
-- [ ] Character smaller (DONE - 1.15x scale)
-
-## Pending (save for later)
-- [ ] Game name + PS3 Spider-Man font
-- [ ] Score/distance counter
-- [ ] Trick system (flip detection → points)
+## Completed
+- [x] Grapple points ON buildings
+- [x] Window radial glow
+- [x] Building surface texture
+- [x] Sanctum Sanctorum accurate
+- [x] Ditko treatment on all objects
+- [x] Rope physics (slack/tension)
+- [x] Character shrunk to 1.15x

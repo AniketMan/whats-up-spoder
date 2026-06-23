@@ -71,7 +71,7 @@ const sfx = new SFX();
 
 interface V2 { x: number; y: number; }
 
-interface WebLine { anchor: V2; ropeLen: number; age: number; }
+interface WebLine { anchor: V2; ropeLen: number; age: number; hand: "right" | "left"; }
 
 interface Building {
   x: number; w: number; h: number;
@@ -180,16 +180,16 @@ function solveIK2Bone(
   const dist = Math.sqrt(dx * dx + dy * dy);
   const maxReach = bone1Len + bone2Len;
 
-  // Clamp target to max reach (leave 5% slack to avoid degenerate straight limb)
+  // Clamp target to max reach (leave 2% slack to avoid fully degenerate straight limb)
   let tx = target.x, ty = target.y;
-  if (dist > maxReach * 0.95) {
-    const ratio = (maxReach * 0.95) / dist;
+  if (dist > maxReach * 0.98) {
+    const ratio = (maxReach * 0.98) / dist;
     tx = origin.x + dx * ratio;
     ty = origin.y + dy * ratio;
   }
   // Minimum reach: joint cannot fold past ~145 degrees
   const minReach = Math.abs(bone1Len - bone2Len) + 2;
-  const d = Math.max(minReach, Math.min(Math.sqrt((tx - origin.x) ** 2 + (ty - origin.y) ** 2), maxReach * 0.95));
+  const d = Math.max(minReach, Math.min(Math.sqrt((tx - origin.x) ** 2 + (ty - origin.y) ** 2), maxReach * 0.98));
 
   const angle = Math.atan2(ty - origin.y, tx - origin.x);
 
@@ -613,29 +613,49 @@ export default function Home() {
       state.onGround = false;
       state.swingPhase += dt * 3;
 
-      // Angular velocity: compute from tangential acceleration during swing
-      // The faster the swing arc changes direction, the more spin builds up
+      // While attached to web: NO flipping. Body hangs from rope.
+      // bodyAngle aligns with the rope direction (hanging naturally)
       if (state.webs.length > 0) {
         const web = state.webs[0];
         const dx = state.px - web.anchor.x;
         const dy = state.py - web.anchor.y;
         const dist = Math.sqrt(dx * dx + dy * dy);
         if (dist > 1) {
-          // Angular velocity = tangential speed / radius
-          const tangX = -dy / dist;
-          const tangY = dx / dist;
-          const tangSpeed = state.vx * tangX + state.vy * tangY;
-          const targetAngVel = tangSpeed / dist * 2.5; // amplify for visual drama
-          // Smoothly blend toward target
-          state.angularVel += (targetAngVel - state.angularVel) * 4 * dt;
+          // Target angle: body hangs below anchor (rope direction)
+          // atan2(dy, dx) gives angle from anchor to player
+          // We want body to point "down" relative to rope, so subtract PI/2
+          const ropeAngle = Math.atan2(dy, dx) - Math.PI / 2;
+          // Smoothly blend bodyAngle toward rope hang direction
+          let diff = ropeAngle - state.bodyAngle;
+          // Normalize
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          state.bodyAngle += diff * 6 * dt; // fast blend to hang angle
         }
+        // Kill angular velocity while attached (rope prevents spinning)
+        state.angularVel = 0;
       }
     } else {
       state.px += state.vx * dt;
       state.py += state.vy * dt;
       // In freefall: angular velocity persists (flip momentum carries)
       // Slight drag so it doesn't spin forever
-      state.angularVel *= (1 - 0.5 * dt);
+      state.angularVel *= (1 - 0.3 * dt);
+      // Build angular velocity from velocity direction change in freefall
+      // When launched from a swing, the momentum creates rotation
+      const speed = Math.sqrt(state.vx * state.vx + state.vy * state.vy);
+      if (speed > 300) {
+        // Angular impulse proportional to how fast direction is changing
+        const currentAngle = Math.atan2(state.vy, state.vx);
+        const targetRot = currentAngle - Math.PI / 2; // body perpendicular to velocity
+        let diff = targetRot - state.bodyAngle;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        // Only add angular velocity if there's a significant angle difference
+        if (Math.abs(diff) > 0.3) {
+          state.angularVel += diff * 1.5 * dt;
+        }
+      }
     }
 
     // Integrate body angle from angular velocity
@@ -1217,40 +1237,55 @@ export default function Home() {
 
     if (onGround) {
       const wk = walkPhase;
-      // Arms: hang down with slight swing, targets BELOW and slightly in front/behind shoulders
+      // Arms: natural run swing
       rArmTarget = { x: 4 + Math.sin(wk) * 4, y: 6 + Math.abs(Math.cos(wk)) * 2 };
       lArmTarget = { x: -4 - Math.sin(wk) * 4, y: 6 + Math.abs(Math.cos(wk + Math.PI)) * 2 };
-      // Legs: feet directly below hips, stride forward/back
+      // Legs: stride forward/back
       rLegTarget = { x: 2.5 + Math.sin(wk) * 6, y: 20 };
       lLegTarget = { x: -2.5 - Math.sin(wk) * 6, y: 20 };
     } else if (webs.length > 0) {
-      // Swinging: each arm reaches toward its web anchor
-      // Web 0 = right hand, Web 1 = left hand (spread eagle when both active)
-      const w0 = webs[0];
-      const rDir = Math.atan2(w0.anchor.y - py, w0.anchor.x - px) - bodyRot;
-      rArmTarget = { x: Math.cos(rDir) * 17, y: Math.sin(rDir) * 17 };
+      // SWINGING: Arms reach FULLY toward their web anchors
+      // The arm IK target is placed at max reach distance in the direction of the anchor
+      // This makes the arm fully extended (straight line from shoulder to hand to anchor)
+      const armReach = upperArm + forearm; // max arm length
 
-      if (webs.length >= 2) {
-        // Two webs: left arm reaches to second anchor (spread wide)
-        const w1 = webs[1];
-        const lDir = Math.atan2(w1.anchor.y - py, w1.anchor.x - px) - bodyRot;
-        lArmTarget = { x: Math.cos(lDir) * 17, y: Math.sin(lDir) * 17 };
+      // Find which web belongs to which hand
+      const rWeb = webs.find(w => w.hand === "right");
+      const lWeb = webs.find(w => w.hand === "left");
+
+      if (rWeb) {
+        // Right arm fully extends toward right web anchor
+        const dir = Math.atan2(rWeb.anchor.y - py, rWeb.anchor.x - px) - bodyRot;
+        rArmTarget = { x: rShoulder.x + Math.cos(dir) * armReach, y: rShoulder.y + Math.sin(dir) * armReach };
       } else {
-        // Single web: free arm trails back and slightly up (heroic pose)
-        lArmTarget = { x: -8, y: -2 + Math.sin(swingPhase * 0.6) * 3 };
+        // No right web: free arm trails back (heroic pose)
+        rArmTarget = { x: 6, y: -4 + Math.sin(swingPhase * 0.5) * 3 };
       }
 
-      // Legs: TUCK UP during swing (knees toward chest, feet behind)
-      // This is the natural swing pose - legs don't dangle, they pull up
-      const sp = swingPhase * 0.4;
-      rLegTarget = { x: 2 + Math.sin(sp) * 3, y: 10 + Math.cos(sp) * 2 };
-      lLegTarget = { x: -1 + Math.sin(sp + 0.8) * 2, y: 12 + Math.cos(sp + 0.8) * 2 };
+      if (lWeb) {
+        // Left arm fully extends toward left web anchor
+        const dir = Math.atan2(lWeb.anchor.y - py, lWeb.anchor.x - px) - bodyRot;
+        lArmTarget = { x: lShoulder.x + Math.cos(dir) * armReach, y: lShoulder.y + Math.sin(dir) * armReach };
+      } else {
+        // No left web: free arm trails back
+        lArmTarget = { x: -6, y: -4 + Math.sin(swingPhase * 0.6) * 3 };
+      }
+
+      // Legs: PUMP forward/backward during swing (creates pendulum motion)
+      // Like a kid on a swing - legs go forward at bottom, back at top
+      const sp = swingPhase;
+      const pumpAmplitude = 8; // how far legs pump
+      rLegTarget = { x: 2 + Math.sin(sp) * pumpAmplitude, y: 16 + Math.cos(sp) * 3 };
+      lLegTarget = { x: -2 + Math.sin(sp + 0.5) * pumpAmplitude, y: 16 + Math.cos(sp + 0.5) * 3 };
     } else {
-      // Freefall: arms up and spread, legs tucked slightly
-      rArmTarget = { x: 9, y: -8 };
-      lArmTarget = { x: -9, y: -8 };
-      rLegTarget = { x: 3, y: 14 };
-      lLegTarget = { x: -3, y: 14 };
+      // FREEFALL: Arms UP and OUT (reaching to shoot), legs straight/together
+      // This is the "falling through air" pose - NOT tucked, NOT sitting
+      // Arms spread upward and outward (reaching/flailing)
+      rArmTarget = { x: 10, y: -14 };
+      lArmTarget = { x: -10, y: -14 };
+      // Legs straight down and slightly back (streamlined fall)
+      rLegTarget = { x: 2, y: 21 };
+      lLegTarget = { x: -2, y: 21 };
     }
 
     // ─── Shoulder constraints: prevent criss-cross ───
@@ -1285,8 +1320,14 @@ export default function Home() {
       return { x: shoulder.x + Math.cos(clampedAngle) * dist, y: shoulder.y + Math.sin(clampedAngle) * dist };
     };
 
-    rArmTarget = clampArmTarget(rShoulder, rArmTarget, true);
-    lArmTarget = clampArmTarget(lShoulder, lArmTarget, false);
+    // Only apply shoulder constraints when NOT holding webs
+    // When holding a web, the arm MUST reach toward the anchor unclamped
+    if (webs.length === 0 || !webs.find(w => w.hand === "right")) {
+      rArmTarget = clampArmTarget(rShoulder, rArmTarget, true);
+    }
+    if (webs.length === 0 || !webs.find(w => w.hand === "left")) {
+      lArmTarget = clampArmTarget(lShoulder, lArmTarget, false);
+    }
 
     // Solve IK with correct bend directions:
     // Arms: elbows bend BACKWARD (away from front of body)
@@ -1780,13 +1821,30 @@ export default function Home() {
       const playerScreenX = state.px - state.camX;
       const playerScreenY = state.py - state.camY;
 
-      // Catenary curve
-      const midX = (playerScreenX + ax) / 2;
-      const midY = (playerScreenY + ay) / 2 + 12 * Math.max(0, 1 - web.age * 2);
+      // Compute hand position: arm extends toward anchor from shoulder
+      // We need to replicate the arm direction calculation from drawSpidey
+      const bodyRot = state.bodyAngle;
+      const armReach = 9 + 8; // upperArm + forearm
+      const s = 1.15; // character scale
+      const dir = Math.atan2(web.anchor.y - state.py, web.anchor.x - state.px);
+      // Shoulder offset in world space (rotated by bodyAngle)
+      const shoulderLocalX = web.hand === "right" ? 5 : -5;
+      const shoulderLocalY = -7;
+      const cosR = Math.cos(bodyRot);
+      const sinR = Math.sin(bodyRot);
+      const shoulderWorldX = playerScreenX + (shoulderLocalX * cosR - shoulderLocalY * sinR) * s;
+      const shoulderWorldY = playerScreenY + (shoulderLocalX * sinR + shoulderLocalY * cosR) * s;
+      // Hand is at max arm reach from shoulder in direction of anchor
+      const handX = shoulderWorldX + Math.cos(dir) * armReach * s;
+      const handY = shoulderWorldY + Math.sin(dir) * armReach * s;
+
+      // Catenary curve from HAND to anchor
+      const midX = (handX + ax) / 2;
+      const midY = (handY + ay) / 2 + 8 * Math.max(0, 1 - web.age * 2);
 
       // Glow
       ctx.beginPath();
-      ctx.moveTo(playerScreenX, playerScreenY - 8);
+      ctx.moveTo(handX, handY);
       ctx.quadraticCurveTo(midX, midY, ax, ay);
       ctx.strokeStyle = "rgba(200,230,255,0.25)";
       ctx.lineWidth = 3;
@@ -1794,7 +1852,7 @@ export default function Home() {
 
       // Line
       ctx.beginPath();
-      ctx.moveTo(playerScreenX, playerScreenY - 8);
+      ctx.moveTo(handX, handY);
       ctx.quadraticCurveTo(midX, midY, ax, ay);
       ctx.strokeStyle = "#fff";
       ctx.lineWidth = 1.2;
@@ -1920,7 +1978,9 @@ export default function Home() {
       const dx = state.px - grapple.x;
       const dy = state.py - grapple.y;
       const dist = Math.sqrt(dx * dx + dy * dy);
-      state.webs.push({ anchor: grapple, ropeLen: dist, age: 0 });
+      // Alternate hands: first web = right, second = left
+      const hand = state.webs.length === 0 ? "right" : "left";
+      state.webs.push({ anchor: grapple, ropeLen: dist, age: 0, hand });
       sfx.webShoot();
       for (let i = 0; i < 4; i++) {
         state.particles.push({
