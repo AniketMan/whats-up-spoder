@@ -133,9 +133,10 @@ const ROPE_MAX = 650; // Longer webs for bigger arcs
 const ROPE_MIN = 60;
 const JUMP_VY = -500;
 const DOUBLE_TAP_MS = 250;
-const ZOOM = 1.4;
-const MAX_GAP = 180; // Max gap between buildings (ensures swing reach)
-const MIN_BUILDING_H = 350; // Taller buildings for better swinging
+const ZOOM = 1.65;
+const MAX_GAP = 120; // Tighter gaps for denser city feel
+const MIN_BUILDING_H = 280; // Base height for tall buildings
+const SHORT_BUILDING_H = 80; // Short buildings (diners, laundromats, corner stores)
 
 const MARVEL_BUILDINGS: { name: string; type: "marvel"; minW: number; minH: number; color: string; accent: string; desc: string }[] = [
   { name: "FISK TOWER", type: "marvel", minW: 160, minH: 600, color: "#1a1a2a", accent: "#8b7355", desc: "brutalist" },
@@ -264,11 +265,11 @@ function generateCity(
       switch (type) {
         case "skyscraper": w = 100 + r() * 80; h = MIN_BUILDING_H + r() * 350; break;
         case "brownstone": w = 60 + r() * 40; h = MIN_BUILDING_H + r() * 80; break;
-        case "bodega": w = 50 + r() * 30; h = MIN_BUILDING_H + r() * 30; break;
+        case "bodega": w = 50 + r() * 30; h = SHORT_BUILDING_H + r() * 50; break; // SHORT
         case "glass": w = 90 + r() * 70; h = MIN_BUILDING_H + r() * 300; break;
         case "brick": w = 70 + r() * 50; h = MIN_BUILDING_H + r() * 150; break;
         case "church": w = 80 + r() * 30; h = MIN_BUILDING_H + r() * 100; break;
-        case "diner": w = 60 + r() * 30; h = MIN_BUILDING_H + r() * 20; break;
+        case "diner": w = 60 + r() * 30; h = SHORT_BUILDING_H + r() * 30; break; // SHORT
         case "walkup": w = 55 + r() * 35; h = MIN_BUILDING_H + r() * 120; break;
         default: w = 80; h = MIN_BUILDING_H; break;
       }
@@ -291,7 +292,7 @@ function generateCity(
     buildings.push(bld);
 
     // Street props: dense population along building frontage AND in gaps
-    const gap = 20 + r() * Math.min(MAX_GAP - 20, 100);
+    const gap = 10 + r() * Math.min(MAX_GAP - 10, 60); // Tighter gaps for denser city
 
     // Props along the building frontage (every ~40-60px)
     const frontageStep = 40 + r() * 20;
@@ -672,8 +673,8 @@ export default function Home() {
       state.vx += 250 * dt;
     }
 
-    // Ground collision: character origin is at torso center, feet extend ~24px below at current scale
-    const feetOffset = 24; // distance from character origin to feet
+    // Ground collision: character origin is at torso center, feet extend below at current scale
+    const feetOffset = 20; // distance from character origin to feet (smaller at 0.95 scale)
     if (state.py >= groundY - feetOffset) {
       state.py = groundY - feetOffset;
       if (state.vy > 100) {
@@ -765,6 +766,30 @@ export default function Home() {
     ctx.fillStyle = b.color;
     ctx.fillRect(bx, by, b.w, b.h);
 
+    // ─── Brick texture for brick-type buildings ───
+    if (b.type === "brick" || b.type === "brownstone") {
+      ctx.strokeStyle = "rgba(0,0,0,0.15)";
+      ctx.lineWidth = 0.4;
+      const brickH = 6, brickW = 14;
+      for (let row = 0; row < Math.floor(b.h / brickH); row++) {
+        const yy = by + row * brickH;
+        // Horizontal mortar line
+        ctx.beginPath();
+        ctx.moveTo(bx, yy); ctx.lineTo(bx + b.w, yy);
+        ctx.stroke();
+        // Vertical mortar (offset every other row)
+        const offset = (row % 2) * (brickW / 2);
+        for (let col = 0; col < Math.ceil(b.w / brickW) + 1; col++) {
+          const xx = bx + col * brickW + offset;
+          if (xx > bx && xx < bx + b.w) {
+            ctx.beginPath();
+            ctx.moveTo(xx, yy); ctx.lineTo(xx, yy + brickH);
+            ctx.stroke();
+          }
+        }
+      }
+    }
+
     // ─── Building surface texture: procedural jitter/noise ───
     // Gives the building a hand-painted, messy brush feel
     const rng = sr(Math.floor(b.x * 7.3 + b.h * 2.1));
@@ -840,9 +865,34 @@ export default function Home() {
           // Window core (bright center)
           ctx.fillStyle = `rgba(${Math.min(255, baseColor[0] + 40)},${Math.min(255, baseColor[1] + 40)},${Math.min(255, baseColor[2] + 40)},0.9)`;
           ctx.fillRect(drawX, drawY, winW, winH);
+          // Window panes (mullion grid) on ~40% of lit windows
+          if (Math.sin(seed * 3.3) > 0.2) {
+            ctx.strokeStyle = "rgba(0,0,0,0.4)";
+            ctx.lineWidth = 0.5;
+            // Vertical mullion
+            ctx.beginPath();
+            ctx.moveTo(drawX + winW / 2, drawY);
+            ctx.lineTo(drawX + winW / 2, drawY + winH);
+            ctx.stroke();
+            // Horizontal mullion
+            ctx.beginPath();
+            ctx.moveTo(drawX, drawY + winH / 2);
+            ctx.lineTo(drawX + winW, drawY + winH / 2);
+            ctx.stroke();
+          }
         } else {
-          ctx.fillStyle = "rgba(0,0,0,0.3)";
+          ctx.fillStyle = "rgba(10,10,20,0.5)";
           ctx.fillRect(drawX, drawY, winW, winH);
+          // Dark window panes visible
+          ctx.strokeStyle = "rgba(40,40,60,0.4)";
+          ctx.lineWidth = 0.4;
+          ctx.strokeRect(drawX, drawY, winW, winH);
+          if (Math.sin(seed * 3.3) > 0.1) {
+            ctx.beginPath();
+            ctx.moveTo(drawX + winW / 2, drawY);
+            ctx.lineTo(drawX + winW / 2, drawY + winH);
+            ctx.stroke();
+          }
         }
       }
     }
@@ -870,14 +920,27 @@ export default function Home() {
       }
     }
 
-    // ─── Sign (neon) ───
+    // ─── Sign (neon) with radial glow and dot halo ───
     if (b.h > 200) {
       const signY = by + b.h * 0.75;
+      const signX = bx + 8;
+      const textWidth = b.signText.length * 6; // approximate
+      // Radial glow behind sign (like lamp treatment)
+      const signCX = signX + textWidth / 2;
+      const signGlow = ctx.createRadialGradient(signCX, signY - 4, 0, signCX, signY - 4, textWidth * 0.7);
+      signGlow.addColorStop(0, b.signColor + "44");
+      signGlow.addColorStop(0.5, b.signColor + "18");
+      signGlow.addColorStop(1, b.signColor + "00");
+      ctx.fillStyle = signGlow;
+      ctx.beginPath(); ctx.arc(signCX, signY - 4, textWidth * 0.7, 0, Math.PI * 2); ctx.fill();
+      // Ben-Day dots around sign glow
+      drawBenDayDots(ctx, signX - 5, signY - 12, textWidth + 10, 16, 1, 4, b.signColor + "15");
+      // Neon text
       ctx.font = "bold 9px monospace";
       ctx.fillStyle = b.signColor;
       ctx.shadowColor = b.signColor;
       ctx.shadowBlur = 8;
-      ctx.fillText(b.signText, bx + 8, signY);
+      ctx.fillText(b.signText, signX, signY);
       ctx.shadowBlur = 0;
     }
 
@@ -1213,7 +1276,7 @@ export default function Home() {
     const bodyRot = state.bodyAngle;
     ctx.rotate(bodyRot);
 
-    const s = 1.15;
+    const s = 0.95;
     ctx.scale(s, s);
 
     // ─── Bone lengths (human proportions: upper arm ≈ forearm, thigh > shin) ───
@@ -1576,20 +1639,20 @@ export default function Home() {
       const farH = b.h * 0.35;
       const farY = groundY - farH;
 
-      // Chromatic aberration: red channel offset left, blue offset right
-      ctx.globalAlpha = 0.25;
+      // Chromatic aberration: colored fringe on edges only (not translucent fill)
+      ctx.globalAlpha = 0.5;
       ctx.fillStyle = "#ff2244";
-      ctx.fillRect(farX - aberrationPx, farY, farW, farH);
+      ctx.fillRect(farX - aberrationPx, farY, 3, farH); // left red fringe
       ctx.fillStyle = "#2244ff";
-      ctx.fillRect(farX + aberrationPx, farY, farW, farH);
+      ctx.fillRect(farX + farW + aberrationPx - 3, farY, 3, farH); // right blue fringe
 
-      // Main silhouette (dark)
-      ctx.globalAlpha = 0.4;
-      ctx.fillStyle = "#080812";
+      // Main silhouette - FULLY OPAQUE dark mass
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = "#0a0a18";
       ctx.fillRect(farX, farY, farW, farH);
 
       // Glowing window grid (world-space anchored to building)
-      ctx.globalAlpha = 0.6;
+      ctx.globalAlpha = 0.7;
       const fWinSpX = 8, fWinSpY = 10;
       const fColCount = Math.floor((farW - 8) / fWinSpX);
       const fRowCount = Math.floor((farH - 14) / fWinSpY);
@@ -1616,15 +1679,15 @@ export default function Home() {
       const midH = b.h * 0.55;
       const midY = groundY - midH;
 
-      // Slight chromatic fringe on mid layer (half strength)
-      ctx.globalAlpha = 0.12;
+      // Chromatic fringe on edges only (half strength)
+      ctx.globalAlpha = 0.35;
       ctx.fillStyle = "#ff3366";
-      ctx.fillRect(midX - aberrationPx * 0.4, midY, midW, midH);
+      ctx.fillRect(midX - aberrationPx * 0.4, midY, 2, midH);
       ctx.fillStyle = "#3366ff";
-      ctx.fillRect(midX + aberrationPx * 0.4, midY, midW, midH);
+      ctx.fillRect(midX + midW + aberrationPx * 0.3, midY, 2, midH);
 
-      // Building mass
-      ctx.globalAlpha = 0.55;
+      // Building mass - OPAQUE
+      ctx.globalAlpha = 1;
       ctx.fillStyle = b.color;
       ctx.fillRect(midX, midY, midW, midH);
 
@@ -1632,7 +1695,7 @@ export default function Home() {
       drawDiagonalHatch(ctx, midX, midY, midW * 0.3, midH, 0.2, 5);
 
       // Window grid (world-space anchored to building)
-      ctx.globalAlpha = 0.5;
+      ctx.globalAlpha = 0.8;
       const mWinSpX = 10, mWinSpY = 14;
       const mColCount = Math.floor((midW - 12) / mWinSpX);
       const mRowCount = Math.floor((midH - 22) / mWinSpY);
@@ -1775,28 +1838,40 @@ export default function Home() {
       ctx.arc(cx + car.w / 2 - 8, laneY, 3.5, 0, Math.PI * 2);
       ctx.fill();
 
-      // Headlights (white glow in direction of travel)
+      // Headlights (radial glow like lamp lights + dot halo)
       const hlX = facingRight ? cx + car.w / 2 : cx - car.w / 2;
-      ctx.fillStyle = "rgba(255,255,220,0.9)";
-      ctx.beginPath();
-      ctx.arc(hlX, laneY - car.h * 0.5, 2.5, 0, Math.PI * 2);
-      ctx.fill();
-      // Headlight beam
-      ctx.fillStyle = "rgba(255,255,200,0.12)";
+      const hlY = laneY - car.h * 0.5;
+      // Radial glow (like lamp)
+      const hlGlow = ctx.createRadialGradient(hlX, hlY, 0, hlX, hlY, 14);
+      hlGlow.addColorStop(0, "rgba(255,255,220,0.9)");
+      hlGlow.addColorStop(0.3, "rgba(255,255,180,0.4)");
+      hlGlow.addColorStop(1, "rgba(255,255,150,0)");
+      ctx.fillStyle = hlGlow;
+      ctx.beginPath(); ctx.arc(hlX, hlY, 14, 0, Math.PI * 2); ctx.fill();
+      // Core
+      ctx.fillStyle = "#ffffee";
+      ctx.beginPath(); ctx.arc(hlX, hlY, 2, 0, Math.PI * 2); ctx.fill();
+      // Ben-Day dot halo around headlight
+      drawBenDayDots(ctx, hlX - 8, hlY - 8, 16, 16, 1.2, 3.5, "rgba(255,255,200,0.15)");
+      // Headlight beam cone
+      ctx.fillStyle = "rgba(255,255,200,0.08)";
       ctx.beginPath();
       if (facingRight) {
-        ctx.moveTo(hlX, laneY - car.h * 0.5 - 3);
-        ctx.lineTo(hlX + 35, laneY - car.h * 0.5 - 8);
-        ctx.lineTo(hlX + 35, laneY - car.h * 0.5 + 8);
-        ctx.lineTo(hlX, laneY - car.h * 0.5 + 3);
+        ctx.moveTo(hlX, hlY - 2);
+        ctx.lineTo(hlX + 40, hlY - 10);
+        ctx.lineTo(hlX + 40, hlY + 10);
+        ctx.lineTo(hlX, hlY + 2);
       } else {
-        ctx.moveTo(hlX, laneY - car.h * 0.5 - 3);
-        ctx.lineTo(hlX - 35, laneY - car.h * 0.5 - 8);
-        ctx.lineTo(hlX - 35, laneY - car.h * 0.5 + 8);
-        ctx.lineTo(hlX, laneY - car.h * 0.5 + 3);
+        ctx.moveTo(hlX, hlY - 2);
+        ctx.lineTo(hlX - 40, hlY - 10);
+        ctx.lineTo(hlX - 40, hlY + 10);
+        ctx.lineTo(hlX, hlY + 2);
       }
       ctx.closePath();
       ctx.fill();
+      // Dots in beam cone
+      const beamStartX = facingRight ? hlX + 5 : hlX - 35;
+      drawBenDayDots(ctx, beamStartX, hlY - 8, 30, 16, 0.8, 5, "rgba(255,255,200,0.06)");
 
       // Taillights (red glow on opposite side)
       const tlX = facingRight ? cx - car.w / 2 : cx + car.w / 2;
@@ -1825,7 +1900,7 @@ export default function Home() {
       // We need to replicate the arm direction calculation from drawSpidey
       const bodyRot = state.bodyAngle;
       const armReach = 9 + 8; // upperArm + forearm
-      const s = 1.15; // character scale
+      const s = 0.95; // character scale
       const dir = Math.atan2(web.anchor.y - state.py, web.anchor.x - state.px);
       // Shoulder offset in world space (rotated by bodyAngle)
       const shoulderLocalX = web.hand === "right" ? 5 : -5;
@@ -1838,9 +1913,9 @@ export default function Home() {
       const handX = shoulderWorldX + Math.cos(dir) * armReach * s;
       const handY = shoulderWorldY + Math.sin(dir) * armReach * s;
 
-      // Catenary curve from HAND to anchor
+      // Slight curve from HAND to anchor (minimal sag - taut rope)
       const midX = (handX + ax) / 2;
-      const midY = (handY + ay) / 2 + 8 * Math.max(0, 1 - web.age * 2);
+      const midY = (handY + ay) / 2 + 3 * Math.max(0, 1 - web.age * 3);
 
       // Glow
       ctx.beginPath();

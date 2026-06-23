@@ -1,31 +1,41 @@
 # Spider-Man Swing Game - TODO
 
-## Web / Arm Connection (CRITICAL)
-- [x] Webs originate FROM THE HANDS (not body center)
-- [x] Arm IK target = web anchor point when holding a web (arm fully extended toward anchor)
-- [x] Arm only bends if anchor is closer than arm length
-- [x] Right hand = web[0], Left hand = web[1]
-- [x] Two webs = both arms fully extended toward their respective anchors (spread eagle)
+## Current Pass
 
-## Physics / Flip
-- [x] Flipping ONLY happens when NO webs are active (rope prevents flipping)
-- [x] Body hangs naturally from rope when web is attached (aligned with rope direction)
-- [x] Flip momentum carries in freefall (angularVel system)
+### Web Anchor
+- [ ] Anchor stays FIXED at its point - rope only shortens from player side (not both ends)
+- [ ] Web reel-in should pull player UP toward anchor, not move anchor down
 
-## Legs During Swing
-- [x] Legs pump forward/backward during swing (like a kid on a swing)
-- [x] Legs not just dangling - they actively show momentum generation
+### Background Buildings
+- [ ] Far/mid layer buildings must be FULLY OPAQUE (not translucent)
+- [ ] Keep chromatic aberration effect
 
-## Freefall Pose
-- [x] Arms UP/OUT (reaching to shoot or flailing) - NOT bent/tucked
-- [x] Legs together/straight or slightly spread - NOT tucked like sitting
-- [x] Distinct from swing pose - reads as "falling through air"
+### Building Variety
+- [ ] Add SHORT buildings (1-2 stories): diners, laundromats, corner stores
+- [ ] More height variation overall
+- [ ] Denser building placement (tighter gaps so webs always have targets)
 
-## Completed
+### Universal Comic Treatment
+- [ ] Headlights on cars: radial dot halo (like lamp lights)
+- [ ] Neon signs: hatching/glow treatment
+- [ ] ALL objects get dots and/or hatching (not just buildings)
+- [ ] Window panes: some windows should have mullion grids (cross-hatched frames)
+- [ ] Brick texture on some buildings (visible brick pattern)
+
+### Character / Camera
+- [ ] Character even smaller (reduce scale further)
+- [ ] Punch in camera more (increase ZOOM)
+
+## Previously Completed
+- [x] Webs originate from hands
+- [x] Arms extend toward web anchors
+- [x] Flipping only in freefall
+- [x] Body hangs from rope when attached
+- [x] Legs pump during swing
+- [x] Freefall pose (arms up, legs straight)
 - [x] Grapple points ON buildings
 - [x] Window radial glow
 - [x] Building surface texture
 - [x] Sanctum Sanctorum accurate
-- [x] Ditko treatment on all objects
+- [x] Ditko treatment on buildings
 - [x] Rope physics (slack/tension)
-- [x] Character shrunk to 1.15x
