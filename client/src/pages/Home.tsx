@@ -1,19 +1,24 @@
 import { useEffect, useRef, useCallback } from "react";
 
 /**
- * Spider-Man Free-Roam Swing Experience v3
+ * Spider-Man Free-Roam Swing Experience v4
  * 
- * Art: Spider-Verse style (hatching shadows, dot highlights, chromatic aberration BG)
- * Character: Ditko-accurate Spider-Man, procedural animation, web from wrists
- * Physics: Dual web system, pendulum swing, constant forward momentum
- * World: Dense street-level city, procedural signs/details, no floating grapple points
- * Input: Tap = shoot web (up to 2), Double-tap = release all
- * No death - floor bounce, always moving forward
+ * Style: Spider-Verse + Ditko + MCU
+ * - Diagonal hatching shadows that fade from dark to light
+ * - Ben-Day dots that shrink from highlight center to midtone
+ * - Multi-pass cel-shaded rendering (shadow layer → fill → ink outline)
+ * - Chromatic aberration on far depth layer
+ * - Vignette, lens flare, speed lines
+ * 
+ * Character: Articulated IK limbs (shoulder→elbow→wrist, hip→knee→ankle)
+ * Physics: Dual web pendulum, constant forward momentum, ground bounce
+ * World: Dense NYC, unique Marvel buildings (appear once), procedural variety
+ * Camera: Zoomed in for detail, character proportionally smaller
  */
 
 // ─── Audio ───────────────────────────────────────────────────────────────────
 
-class Audio {
+class SFX {
   private ctx: AudioContext | null = null;
   private getCtx(): AudioContext {
     if (!this.ctx) this.ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
@@ -29,7 +34,7 @@ class Audio {
     o.frequency.setValueAtTime(300, c.currentTime);
     o.frequency.exponentialRampToValueAtTime(1800, c.currentTime + 0.05);
     o.frequency.exponentialRampToValueAtTime(900, c.currentTime + 0.08);
-    g.gain.setValueAtTime(0.1, c.currentTime);
+    g.gain.setValueAtTime(0.08, c.currentTime);
     g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + 0.1);
     o.start(c.currentTime); o.stop(c.currentTime + 0.1);
   }
@@ -41,66 +46,54 @@ class Audio {
     o.type = "triangle";
     o.frequency.setValueAtTime(1000, c.currentTime);
     o.frequency.exponentialRampToValueAtTime(300, c.currentTime + 0.06);
-    g.gain.setValueAtTime(0.07, c.currentTime);
+    g.gain.setValueAtTime(0.06, c.currentTime);
     g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + 0.08);
     o.start(c.currentTime); o.stop(c.currentTime + 0.08);
   }
   whoosh(speed: number) {
     const c = this.getCtx();
-    const len = Math.floor(c.sampleRate * 0.03);
+    const len = Math.floor(c.sampleRate * 0.025);
     const buf = c.createBuffer(1, len, c.sampleRate);
     const d = buf.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1);
     const src = c.createBufferSource(); src.buffer = buf;
-    const f = c.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = 600 + speed; f.Q.value = 1.5;
+    const f = c.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = 500 + speed * 0.5; f.Q.value = 1.2;
     const g = c.createGain();
     src.connect(f); f.connect(g); g.connect(c.destination);
-    g.gain.setValueAtTime(Math.min(speed / 4000, 0.04), c.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + 0.03);
-    src.start(c.currentTime); src.stop(c.currentTime + 0.03);
+    g.gain.setValueAtTime(Math.min(speed / 5000, 0.03), c.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + 0.025);
+    src.start(c.currentTime); src.stop(c.currentTime + 0.025);
   }
 }
-const sfx = new Audio();
+const sfx = new SFX();
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
 interface V2 { x: number; y: number; }
 
-interface WebLine {
-  anchor: V2;
-  ropeLen: number;
-  age: number;
-}
+interface WebLine { anchor: V2; ropeLen: number; age: number; }
 
 interface Building {
-  x: number;
-  w: number;
-  h: number;
+  x: number; w: number; h: number;
+  type: "skyscraper" | "brownstone" | "bodega" | "glass" | "brick" | "church" | "diner" | "walkup" | "marvel";
+  marvelName?: string;
+  color: string; accentColor: string;
   floors: number;
-  style: number; // 0-4 architectural variety
-  color: string;
   hasFireEscape: boolean;
-  hasAC: boolean;
-  signText: string;
-  signColor: string;
-  hasBillboard: boolean;
-  billboardColor: string;
+  signText: string; signColor: string;
+  windowStyle: number; // 0-3
+  roofStyle: number; // 0-3
 }
 
 interface StreetProp {
   x: number;
-  type: "lamp" | "hydrant" | "trash" | "car" | "sign";
+  type: "lamp" | "hydrant" | "trash" | "car" | "mailbox" | "tree" | "bench";
   color: string;
 }
 
-interface Particle {
-  x: number; y: number;
-  vx: number; vy: number;
-  life: number;
-  size: number;
-}
+interface Particle { x: number; y: number; vx: number; vy: number; life: number; size: number; }
 
-interface State {
+interface GameState {
   px: number; py: number;
   vx: number; vy: number;
   webs: WebLine[];
@@ -108,42 +101,49 @@ interface State {
   buildings: Building[];
   streetProps: StreetProp[];
   particles: Particle[];
-  camX: number;
-  camY: number;
+  camX: number; camY: number;
   time: number;
   genX: number;
   lastTap: number;
-  // Procedural animation
   walkPhase: number;
   swingPhase: number;
-  armReachL: V2;
-  armReachR: V2;
+  usedMarvelNames: Set<string>;
 }
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-const GRAVITY = 1600;
-const MIN_VX = 200;
-const GROUND_Y_OFFSET = 80; // distance from bottom of canvas
+const GRAVITY = 1400;
+const MIN_VX = 180;
+const GROUND_Y_OFFSET = 100;
 const MAX_WEBS = 2;
-const ROPE_MAX = 400;
-const ROPE_MIN = 60;
-const JUMP_VY = -500;
+const ROPE_MAX = 500;
+const ROPE_MIN = 80;
+const JUMP_VY = -450;
 const DOUBLE_TAP_MS = 250;
+const ZOOM = 1.4; // Camera zoom factor for closer view
+const MAX_GAP = 180; // Max gap between buildings (ensures swing reach)
+const MIN_BUILDING_H = 350; // Taller buildings for better swinging
 
-const SIGNS = [
-  "DAILY BUGLE", "JOE'S PIZZA", "OSCORP", "PARKER PHOTO",
-  "QUEENS DELI", "FISK TOWER", "STARK IND", "BODEGA CAT",
-  "MIDTOWN HIGH", "ESU LABS", "NELSON & MURDOCK", "ALIAS INV",
-  "RAVENCROFT", "FEAST", "F4 PLAZA", "SANCTUM",
+const MARVEL_BUILDINGS: { name: string; type: "marvel"; minW: number; minH: number; color: string; accent: string; desc: string }[] = [
+  { name: "FISK TOWER", type: "marvel", minW: 160, minH: 600, color: "#1a1a2a", accent: "#8b7355", desc: "brutalist" },
+  { name: "OSCORP", type: "marvel", minW: 140, minH: 550, color: "#0a2a1a", accent: "#33cc66", desc: "glass" },
+  { name: "DAILY BUGLE", type: "marvel", minW: 120, minH: 450, color: "#3a2a1a", accent: "#ffcc00", desc: "brick" },
+  { name: "STARK TOWER", type: "marvel", minW: 130, minH: 650, color: "#1a1a3a", accent: "#ff3333", desc: "sleek" },
+  { name: "SANCTUM", type: "marvel", minW: 100, minH: 380, color: "#2a1a1a", accent: "#ff8800", desc: "ornate" },
+  { name: "NELSON & MURDOCK", type: "marvel", minW: 80, minH: 300, color: "#2a2a1a", accent: "#cc9933", desc: "brownstone" },
+  { name: "FEAST CENTER", type: "marvel", minW: 90, minH: 280, color: "#1a2a2a", accent: "#66ccff", desc: "community" },
+  { name: "RAVENCROFT", type: "marvel", minW: 150, minH: 500, color: "#0a0a1a", accent: "#9933cc", desc: "gothic" },
 ];
 
-const BILLBOARD_TEXTS = [
-  "VISIT CONEY ISLAND", "ROXXON ENERGY", "DAMAGE CONTROL",
-  "TRASK INDUSTRIES", "RAND CORP", "ALCHEMAX",
+const NYC_SIGNS = [
+  "TONY'S DELI", "QUEENS LAUNDRY", "99¢ DREAMS", "JADE PALACE",
+  "PETE'S COFFEE", "WASH N DRY", "CORNER BODEGA", "LUCKY NAILS",
+  "SUBWAY", "PIZZA SLICE", "CHECKS CASHED", "24HR PHARMACY",
+  "FRESH FISH", "GOOD EATS", "BARBER SHOP", "FLOWERS",
+  "HARDWARE", "LIQUOR", "TACOS AL PASTOR", "HALAL FOOD",
 ];
 
-const CAR_COLORS = ["#cc3333", "#3366cc", "#33aa33", "#ffcc00", "#666666", "#ffffff", "#222222"];
+const CAR_COLORS = ["#cc3333", "#3366cc", "#33aa33", "#ffcc00", "#555555", "#eeeeee", "#1a1a1a", "#cc6600"];
 
 // ─── Seeded Random ───────────────────────────────────────────────────────────
 
@@ -152,64 +152,235 @@ function sr(seed: number): () => number {
   return () => { s = (s * 1664525 + 1013904223) | 0; return (s >>> 0) / 4294967296; };
 }
 
+// ─── IK Solver (2-bone) ─────────────────────────────────────────────────────
+
+function solveIK2Bone(
+  origin: V2, target: V2, bone1Len: number, bone2Len: number, bendDir: number
+): { joint: V2; end: V2 } {
+  const dx = target.x - origin.x;
+  const dy = target.y - origin.y;
+  const dist = Math.sqrt(dx * dx + dy * dy);
+  const maxReach = bone1Len + bone2Len;
+
+  // Clamp target to max reach
+  let tx = target.x, ty = target.y;
+  if (dist > maxReach * 0.98) {
+    const ratio = (maxReach * 0.98) / dist;
+    tx = origin.x + dx * ratio;
+    ty = origin.y + dy * ratio;
+  }
+
+  const d = Math.min(Math.sqrt((tx - origin.x) ** 2 + (ty - origin.y) ** 2), maxReach * 0.98);
+  const angle = Math.atan2(ty - origin.y, tx - origin.x);
+
+  // Law of cosines for joint angle
+  let cosAngle = (bone1Len * bone1Len + d * d - bone2Len * bone2Len) / (2 * bone1Len * d);
+  cosAngle = Math.max(-1, Math.min(1, cosAngle));
+  const jointAngle = angle + bendDir * Math.acos(cosAngle);
+
+  const joint: V2 = {
+    x: origin.x + Math.cos(jointAngle) * bone1Len,
+    y: origin.y + Math.sin(jointAngle) * bone1Len,
+  };
+
+  return { joint, end: { x: tx, y: ty } };
+}
+
 // ─── City Generation ─────────────────────────────────────────────────────────
 
-function generateCity(startX: number, endX: number, existing: { buildings: Building[]; streetProps: StreetProp[] }) {
-  const r = sr(Math.floor(startX / 37));
+function generateCity(
+  startX: number, endX: number,
+  existing: { buildings: Building[]; streetProps: StreetProp[] },
+  usedMarvel: Set<string>
+): { buildings: Building[]; streetProps: StreetProp[] } {
+  const r = sr(Math.floor(startX / 41));
   const buildings = [...existing.buildings];
   const streetProps = [...existing.streetProps];
 
-  const buildingColors = ["#1a1a2e", "#16213e", "#0f3460", "#1a0a2e", "#2d1b4e", "#1e1e3f", "#0a1628"];
+  const buildingTypes: Building["type"][] = ["skyscraper", "brownstone", "bodega", "glass", "brick", "church", "diner", "walkup"];
+  const buildingColors: Record<string, string[]> = {
+    skyscraper: ["#1a1a2e", "#16213e", "#0f3460"],
+    brownstone: ["#4a3020", "#5a3a2a", "#3a2515"],
+    bodega: ["#2a3a2a", "#3a2a1a", "#1a2a3a"],
+    glass: ["#1a2a3a", "#0a1a2a", "#1a1a2a"],
+    brick: ["#5a2a1a", "#4a3020", "#6a3a2a"],
+    church: ["#3a3a3a", "#2a2a2a", "#4a4a4a"],
+    diner: ["#3a1a1a", "#1a3a3a", "#3a3a1a"],
+    walkup: ["#3a2a20", "#4a3a2a", "#2a2a1a"],
+  };
+
   let x = startX;
 
   while (x < endX) {
-    const w = 80 + r() * 120;
-    const h = 200 + r() * 450;
-    const floors = Math.floor(h / 40);
-    const style = Math.floor(r() * 5);
-    const color = buildingColors[Math.floor(r() * buildingColors.length)];
-    const signIdx = Math.floor(r() * SIGNS.length);
-    const signColors = ["#ff3333", "#33ff66", "#ffcc00", "#ff66cc", "#66ccff"];
+    // Decide if this should be a Marvel building (rare, unique)
+    let bld: Building;
+    const marvelChance = r();
+    const availableMarvel = MARVEL_BUILDINGS.filter(m => !usedMarvel.has(m.name));
 
-    buildings.push({
-      x, w, h, floors, style, color,
-      hasFireEscape: r() < 0.4,
-      hasAC: r() < 0.5,
-      signText: SIGNS[signIdx],
-      signColor: signColors[Math.floor(r() * signColors.length)],
-      hasBillboard: r() < 0.15 && h > 350,
-      billboardColor: `hsl(${Math.floor(r() * 360)}, 70%, 50%)`,
-    });
+    if (marvelChance < 0.08 && availableMarvel.length > 0) {
+      const marvel = availableMarvel[Math.floor(r() * availableMarvel.length)];
+      usedMarvel.add(marvel.name);
+      const w = marvel.minW + r() * 40;
+      const h = marvel.minH + r() * 100;
+      bld = {
+        x, w, h,
+        type: "marvel",
+        marvelName: marvel.name,
+        color: marvel.color,
+        accentColor: marvel.accent,
+        floors: Math.floor(h / 35),
+        hasFireEscape: false,
+        signText: marvel.name,
+        signColor: marvel.accent,
+        windowStyle: Math.floor(r() * 4),
+        roofStyle: Math.floor(r() * 4),
+      };
+    } else {
+      const type = buildingTypes[Math.floor(r() * buildingTypes.length)];
+      const colors = buildingColors[type];
+      const color = colors[Math.floor(r() * colors.length)];
 
-    // Street props in the gap
-    const gap = 30 + r() * 50;
-    if (r() < 0.7) {
-      streetProps.push({ x: x + w + gap * 0.3, type: "lamp", color: "#ffdd88" });
-    }
-    if (r() < 0.3) {
-      streetProps.push({ x: x + w + gap * 0.6, type: "hydrant", color: "#cc2222" });
-    }
-    if (r() < 0.25) {
-      streetProps.push({ x: x + w + gap * 0.5, type: "trash", color: "#447744" });
-    }
-    if (r() < 0.4) {
-      streetProps.push({ x: x + w * 0.5, type: "car", color: CAR_COLORS[Math.floor(r() * CAR_COLORS.length)] });
-    }
-    if (r() < 0.2) {
-      streetProps.push({ x: x + w + gap * 0.4, type: "sign", color: "#ffcc00" });
+      let w: number, h: number;
+      switch (type) {
+        case "skyscraper": w = 100 + r() * 80; h = MIN_BUILDING_H + r() * 350; break;
+        case "brownstone": w = 60 + r() * 40; h = MIN_BUILDING_H + r() * 80; break;
+        case "bodega": w = 50 + r() * 30; h = MIN_BUILDING_H + r() * 30; break;
+        case "glass": w = 90 + r() * 70; h = MIN_BUILDING_H + r() * 300; break;
+        case "brick": w = 70 + r() * 50; h = MIN_BUILDING_H + r() * 150; break;
+        case "church": w = 80 + r() * 30; h = MIN_BUILDING_H + r() * 100; break;
+        case "diner": w = 60 + r() * 30; h = MIN_BUILDING_H + r() * 20; break;
+        case "walkup": w = 55 + r() * 35; h = MIN_BUILDING_H + r() * 120; break;
+        default: w = 80; h = MIN_BUILDING_H; break;
+      }
+
+      const signIdx = Math.floor(r() * NYC_SIGNS.length);
+      const signColors = ["#ff3333", "#33ff66", "#ffcc00", "#ff66cc", "#66ccff", "#ff8800"];
+
+      bld = {
+        x, w, h, type, color,
+        accentColor: signColors[Math.floor(r() * signColors.length)],
+        floors: Math.floor(h / 35),
+        hasFireEscape: r() < 0.5 && type !== "glass",
+        signText: NYC_SIGNS[signIdx],
+        signColor: signColors[Math.floor(r() * signColors.length)],
+        windowStyle: Math.floor(r() * 4),
+        roofStyle: Math.floor(r() * 4),
+      };
     }
 
-    x += w + gap;
+    buildings.push(bld);
+
+    // Street props in the gap (constrained gap for swing reach)
+    const gap = 20 + r() * Math.min(MAX_GAP - 20, 100);
+
+    if (r() < 0.6) streetProps.push({ x: x + bld.w + gap * 0.3, type: "lamp", color: "#ffdd88" });
+    if (r() < 0.2) streetProps.push({ x: x + bld.w + gap * 0.6, type: "hydrant", color: "#cc2222" });
+    if (r() < 0.15) streetProps.push({ x: x + bld.w + gap * 0.5, type: "trash", color: "#447744" });
+    if (r() < 0.35) streetProps.push({ x: x + bld.w * 0.5, type: "car", color: CAR_COLORS[Math.floor(r() * CAR_COLORS.length)] });
+    if (r() < 0.15) streetProps.push({ x: x + bld.w + gap * 0.4, type: "mailbox", color: "#2244aa" });
+    if (r() < 0.1) streetProps.push({ x: x + bld.w + gap * 0.7, type: "tree", color: "#225522" });
+    if (r() < 0.08) streetProps.push({ x: x + bld.w + gap * 0.5, type: "bench", color: "#664422" });
+
+    x += bld.w + gap;
   }
 
   return { buildings, streetProps };
+}
+
+// ─── Rendering Helpers ───────────────────────────────────────────────────────
+
+/** Diagonal hatching that fades from dark to light */
+function drawDiagonalHatch(
+  ctx: CanvasRenderingContext2D,
+  x: number, y: number, w: number, h: number,
+  maxAlpha: number, spacing: number
+) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+
+  const diagLen = w + h;
+  for (let i = 0; i < diagLen; i += spacing) {
+    // Fade: lines closer to left/top are darker, fade toward right/bottom
+    const progress = i / diagLen;
+    const alpha = maxAlpha * (1 - progress);
+    if (alpha < 0.02) continue;
+
+    ctx.strokeStyle = `rgba(0,0,0,${alpha})`;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x + i, y);
+    ctx.lineTo(x, y + i);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** Ben-Day dots that shrink from highlight center outward */
+function drawBenDayDots(
+  ctx: CanvasRenderingContext2D,
+  x: number, y: number, w: number, h: number,
+  maxRadius: number, spacing: number, color: string
+) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.clip();
+
+  const cx = x + w * 0.75; // highlight center (right side = lit)
+  const cy = y + h * 0.3;
+  const maxDist = Math.sqrt(w * w + h * h);
+
+  for (let dy = 0; dy < h; dy += spacing) {
+    for (let dx = 0; dx < w; dx += spacing) {
+      const px = x + dx;
+      const py = y + dy;
+      const dist = Math.sqrt((px - cx) ** 2 + (py - cy) ** 2);
+      const progress = dist / maxDist;
+      const radius = maxRadius * (1 - progress * 1.2);
+      if (radius < 0.3) continue;
+
+      ctx.beginPath();
+      ctx.arc(px, py, radius, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+/** Multi-pass cel-shaded outline: shadow → fill → ink */
+function drawCelShape(
+  ctx: CanvasRenderingContext2D,
+  drawFn: (ctx: CanvasRenderingContext2D) => void,
+  fillColor: string, outlineColor: string, shadowOffset: number
+) {
+  // Shadow layer
+  ctx.save();
+  ctx.translate(shadowOffset, shadowOffset);
+  ctx.fillStyle = "rgba(0,0,0,0.3)";
+  drawFn(ctx);
+  ctx.fill();
+  ctx.restore();
+
+  // Fill
+  ctx.fillStyle = fillColor;
+  drawFn(ctx);
+  ctx.fill();
+
+  // Ink outline (thicker)
+  ctx.strokeStyle = outlineColor;
+  ctx.lineWidth = 2.5;
+  drawFn(ctx);
+  ctx.stroke();
 }
 
 // ─── Component ───────────────────────────────────────────────────────────────
 
 export default function Home() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const stateRef = useRef<State | null>(null);
+  const stateRef = useRef<GameState | null>(null);
   const rafRef = useRef<number>(0);
   const lastTRef = useRef<number>(0);
 
@@ -217,11 +388,12 @@ export default function Home() {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const city = generateCity(-200, 3000, { buildings: [], streetProps: [] });
+    const usedMarvel = new Set<string>();
+    const city = generateCity(-200, 3000, { buildings: [], streetProps: [] }, usedMarvel);
 
     stateRef.current = {
-      px: 200, py: canvas.height - GROUND_Y_OFFSET - 60,
-      vx: 300, vy: 0,
+      px: 200, py: canvas.height / ZOOM - GROUND_Y_OFFSET - 60,
+      vx: 250, vy: 0,
       webs: [],
       onGround: true,
       buildings: city.buildings,
@@ -233,55 +405,49 @@ export default function Home() {
       lastTap: 0,
       walkPhase: 0,
       swingPhase: 0,
-      armReachL: { x: 0, y: 0 },
-      armReachR: { x: 0, y: 0 },
+      usedMarvelNames: usedMarvel,
     };
   }, []);
 
-  const findGrapple = useCallback((state: State, canvas: HTMLCanvasElement): V2 | null => {
-    const groundY = canvas.height - GROUND_Y_OFFSET;
+  const findGrapple = useCallback((state: GameState, canvas: HTMLCanvasElement): V2 | null => {
+    const groundY = canvas.height / ZOOM - GROUND_Y_OFFSET;
     let best: V2 | null = null;
     let bestScore = -Infinity;
 
     for (const b of state.buildings) {
       const screenBx = b.x - state.camX;
-      if (screenBx + b.w < -100 || screenBx > canvas.width + 200) continue;
+      if (screenBx + b.w < -200 || screenBx > canvas.width / ZOOM + 300) continue;
 
-      // Rooftop edges
       const roofY = groundY - b.h;
       const points: V2[] = [
         { x: b.x + 5, y: roofY },
         { x: b.x + b.w - 5, y: roofY },
         { x: b.x + b.w / 2, y: roofY },
+        { x: b.x + b.w - 3, y: roofY + b.h * 0.15 },
+        { x: b.x + 3, y: roofY + b.h * 0.2 },
       ];
 
-      // Ledges at various heights
-      if (b.h > 250) {
-        points.push({ x: b.x + b.w - 3, y: roofY + b.h * 0.3 });
-        points.push({ x: b.x + 3, y: roofY + b.h * 0.4 });
-      }
       if (b.h > 400) {
-        points.push({ x: b.x + b.w / 2, y: roofY + b.h * 0.2 });
+        points.push({ x: b.x + b.w / 2, y: roofY + b.h * 0.1 });
+        points.push({ x: b.x + b.w - 5, y: roofY + b.h * 0.25 });
       }
 
-      // Fire escape points
       if (b.hasFireEscape) {
-        for (let fy = 0.2; fy < 0.8; fy += 0.2) {
-          points.push({ x: b.x + (b.style % 2 === 0 ? 8 : b.w - 8), y: roofY + b.h * fy });
+        for (let fy = 0.15; fy < 0.6; fy += 0.15) {
+          points.push({ x: b.x + 8, y: roofY + b.h * fy });
         }
       }
 
       for (const p of points) {
-        if (p.y >= state.py) continue; // must be above player
+        if (p.y >= state.py - 20) continue;
         const dx = p.x - state.px;
         const dy = p.y - state.py;
         const dist = Math.sqrt(dx * dx + dy * dy);
         if (dist > ROPE_MAX || dist < ROPE_MIN) continue;
 
-        // Score: prefer ahead, above, and not too far
-        const ahead = dx > 0 ? 80 : -20;
-        const above = -dy * 0.4;
-        const close = -dist * 0.3;
+        const ahead = dx > 0 ? 100 : -30;
+        const above = -dy * 0.5;
+        const close = -dist * 0.2;
         const score = ahead + above + close;
 
         if (score > bestScore) {
@@ -291,14 +457,7 @@ export default function Home() {
       }
     }
 
-    // If nothing found on buildings, create an off-screen anchor above and ahead
-    if (!best) {
-      best = {
-        x: state.px + 200 + Math.random() * 100,
-        y: state.py - 200 - Math.random() * 150,
-      };
-    }
-
+    // NO off-screen fallback — only building anchors
     return best;
   }, []);
 
@@ -309,14 +468,14 @@ export default function Home() {
     dt = Math.min(dt, 0.033);
     state.time += dt;
 
-    const groundY = canvas.height - GROUND_Y_OFFSET;
+    const groundY = canvas.height / ZOOM - GROUND_Y_OFFSET;
 
     // Gravity
     if (!state.onGround) {
       state.vy += GRAVITY * dt;
     }
 
-    // Web constraints (dual web pendulum)
+    // Web constraints
     if (state.webs.length > 0) {
       let nx = state.px + state.vx * dt;
       let ny = state.py + state.vy * dt;
@@ -333,9 +492,9 @@ export default function Home() {
           ny = web.anchor.y + dy * ratio;
         }
 
-        // Slight rope shortening (reel in)
-        if (web.ropeLen > ROPE_MIN + 30) {
-          web.ropeLen -= 20 * dt;
+        // Slight reel-in
+        if (web.ropeLen > ROPE_MIN + 40) {
+          web.ropeLen -= 15 * dt;
         }
       }
 
@@ -350,135 +509,97 @@ export default function Home() {
       state.py += state.vy * dt;
     }
 
-    // Constant forward momentum
+    // Forward momentum
     if (state.vx < MIN_VX) {
-      state.vx += 300 * dt;
+      state.vx += 250 * dt;
     }
 
-    // Ground collision (bounce, no death)
-    if (state.py >= groundY - 30) {
-      state.py = groundY - 30;
-      state.vy = 0;
-      state.onGround = true;
-      state.vx *= 0.98; // slight friction
-      state.walkPhase += state.vx * dt * 0.01;
-
-      // Release webs on ground
-      if (state.webs.length > 0) {
-        state.webs = [];
-      }
+    // Ground (bounce, no death)
+    if (state.py >= groundY - 20) {
+      state.py = groundY - 20;
+      state.vy = -Math.abs(state.vy) * 0.2;
+      state.onGround = state.vy > -50;
+      state.vx *= 0.98;
+      state.walkPhase += state.vx * dt * 0.012;
+      if (state.webs.length > 0) state.webs = [];
     } else {
       state.onGround = false;
     }
 
     // Ceiling
-    if (state.py < 20) {
-      state.py = 20;
-      state.vy = Math.abs(state.vy) * 0.2;
-    }
+    if (state.py < 10) { state.py = 10; state.vy = Math.abs(state.vy) * 0.1; }
 
-    // Camera - closer, follows player with slight lead
-    const targetCamX = state.px - canvas.width * 0.35;
-    const targetCamY = Math.max(0, (state.py - canvas.height * 0.55)) * 0.5;
-    state.camX += (targetCamX - state.camX) * 4 * dt;
+    // Camera (zoomed in, follows with lead)
+    const targetCamX = state.px - (canvas.width / ZOOM) * 0.3;
+    const targetCamY = Math.max(0, (state.py - (canvas.height / ZOOM) * 0.5)) * 0.4;
+    state.camX += (targetCamX - state.camX) * 3.5 * dt;
     state.camY += (targetCamY - state.camY) * 2 * dt;
-
-    // Procedural arm reach toward anchors
-    if (state.webs.length >= 1) {
-      const w0 = state.webs[0];
-      state.armReachR = { x: w0.anchor.x - state.px, y: w0.anchor.y - state.py };
-    }
-    if (state.webs.length >= 2) {
-      const w1 = state.webs[1];
-      state.armReachL = { x: w1.anchor.x - state.px, y: w1.anchor.y - state.py };
-    }
 
     // Particles
     for (let i = state.particles.length - 1; i >= 0; i--) {
       const p = state.particles[i];
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.vy += 500 * dt;
-      p.life -= dt * 3;
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      p.vy += 400 * dt; p.life -= dt * 3;
       if (p.life <= 0) state.particles.splice(i, 1);
     }
 
     // World gen
     if (state.px + 2000 > state.genX) {
       const city = generateCity(state.genX, state.genX + 2000, {
-        buildings: state.buildings,
-        streetProps: state.streetProps,
-      });
+        buildings: state.buildings, streetProps: state.streetProps,
+      }, state.usedMarvelNames);
       state.buildings = city.buildings;
       state.streetProps = city.streetProps;
       state.genX += 2000;
     }
 
-    // Cull
-    state.buildings = state.buildings.filter(b => b.x + b.w > state.camX - 200);
-    state.streetProps = state.streetProps.filter(p => p.x > state.camX - 200);
+    // Cull behind camera
+    state.buildings = state.buildings.filter(b => b.x + b.w > state.camX - 300);
+    state.streetProps = state.streetProps.filter(p => p.x > state.camX - 300);
 
     // Whoosh
     const speed = Math.sqrt(state.vx * state.vx + state.vy * state.vy);
-    if (speed > 500 && Math.random() < 0.02) sfx.whoosh(speed);
+    if (speed > 450 && Math.random() < 0.015) sfx.whoosh(speed);
   }, []);
 
-  const drawBuilding = useCallback((ctx: CanvasRenderingContext2D, b: Building, groundY: number, camX: number, _camY: number, time: number) => {
+  const drawBuilding = useCallback((ctx: CanvasRenderingContext2D, b: Building, groundY: number, camX: number, time: number) => {
     const bx = b.x - camX;
     const by = groundY - b.h;
 
-    // Building body
+    // ─── Multi-pass: Shadow layer ───
+    ctx.fillStyle = "rgba(0,0,0,0.2)";
+    ctx.fillRect(bx + 3, by + 3, b.w, b.h);
+
+    // ─── Fill ───
     ctx.fillStyle = b.color;
     ctx.fillRect(bx, by, b.w, b.h);
 
-    // Spider-Verse shadow hatching (left side)
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(bx, by, b.w * 0.35, b.h);
-    ctx.clip();
-    ctx.strokeStyle = "rgba(0,0,0,0.4)";
-    ctx.lineWidth = 1;
-    for (let ly = by; ly < by + b.h; ly += 4) {
-      ctx.beginPath();
-      ctx.moveTo(bx, ly);
-      ctx.lineTo(bx + b.w * 0.35, ly);
-      ctx.stroke();
-    }
-    ctx.restore();
+    // ─── Diagonal hatching (shadow side - left 40%) ───
+    drawDiagonalHatch(ctx, bx, by, b.w * 0.4, b.h, 0.35, 5);
 
-    // Highlight dots (right side, Spider-Verse Ben-Day)
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(bx + b.w * 0.7, by, b.w * 0.3, b.h);
-    ctx.clip();
-    ctx.fillStyle = "rgba(255,255,255,0.06)";
-    for (let dx = 0; dx < b.w * 0.3; dx += 6) {
-      for (let dy = 0; dy < b.h; dy += 6) {
-        ctx.beginPath();
-        ctx.arc(bx + b.w * 0.7 + dx, by + dy, 1.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-    ctx.restore();
+    // ─── Ben-Day dots (highlight side - right 40%) ───
+    drawBenDayDots(ctx, bx + b.w * 0.6, by, b.w * 0.4, b.h, 2.5, 8, "rgba(255,255,255,0.08)");
 
-    // Outline (thick, angular, Ditko)
-    ctx.strokeStyle = "rgba(255,255,255,0.15)";
+    // ─── Ink outline ───
+    ctx.strokeStyle = "#000";
     ctx.lineWidth = 2;
     ctx.strokeRect(bx, by, b.w, b.h);
 
-    // Windows - grid pattern
-    const winW = 6;
-    const winH = 8;
-    const winGapX = b.w / (Math.floor(b.w / 20));
-    const winGapY = 35;
-    for (let wy = by + 20; wy < by + b.h - 30; wy += winGapY) {
-      for (let wx = bx + 12; wx < bx + b.w - 12; wx += winGapX) {
-        const lit = Math.sin(time * 2 + wx * 0.1 + wy * 0.05) > 0.3;
+    // ─── Windows ───
+    const winSpacingX = b.windowStyle < 2 ? 14 : 18;
+    const winSpacingY = 30;
+    const winW = b.windowStyle < 2 ? 6 : 10;
+    const winH = b.windowStyle < 2 ? 8 : 12;
+
+    for (let wy = by + 20; wy < by + b.h - 30; wy += winSpacingY) {
+      for (let wx = bx + 10; wx < bx + b.w - 10; wx += winSpacingX) {
+        const lit = Math.sin(wx * 0.1 + wy * 0.05 + time * 0.3) > 0.2;
         if (lit) {
-          ctx.fillStyle = Math.random() < 0.7 ? "#ffaa33" : Math.random() < 0.5 ? "#66ccff" : "#ff66aa";
+          const warmth = Math.random();
+          ctx.fillStyle = warmth > 0.5 ? "#ffcc44" : warmth > 0.3 ? "#44aaff" : "#ff6688";
           ctx.fillRect(wx, wy, winW, winH);
           // Window glow
-          ctx.fillStyle = "rgba(255,200,100,0.05)";
+          ctx.fillStyle = `rgba(255,200,100,0.05)`;
           ctx.fillRect(wx - 2, wy - 2, winW + 4, winH + 4);
         } else {
           ctx.fillStyle = "rgba(0,0,0,0.3)";
@@ -487,69 +608,95 @@ export default function Home() {
       }
     }
 
-    // Fire escape
+    // ─── Fire escape ───
     if (b.hasFireEscape) {
-      const feX = b.style % 2 === 0 ? bx + 5 : bx + b.w - 15;
-      ctx.strokeStyle = "rgba(100,100,100,0.7)";
+      const feX = bx + 8;
+      ctx.strokeStyle = "#333";
       ctx.lineWidth = 1.5;
-      for (let fy = by + 40; fy < by + b.h - 20; fy += 50) {
-        ctx.strokeRect(feX, fy, 10, 3);
+      for (let fy = by + 50; fy < by + b.h - 40; fy += 50) {
+        // Platform
         ctx.beginPath();
-        ctx.moveTo(feX + 5, fy + 3);
-        ctx.lineTo(feX + 5, fy + 50);
+        ctx.moveTo(feX, fy); ctx.lineTo(feX + 18, fy);
+        ctx.stroke();
+        // Railing
+        ctx.beginPath();
+        ctx.moveTo(feX, fy); ctx.lineTo(feX, fy - 12);
+        ctx.moveTo(feX + 18, fy); ctx.lineTo(feX + 18, fy - 12);
+        ctx.stroke();
+        // Ladder
+        ctx.beginPath();
+        ctx.moveTo(feX + 7, fy); ctx.lineTo(feX + 7, fy + 45);
+        ctx.moveTo(feX + 11, fy); ctx.lineTo(feX + 11, fy + 45);
         ctx.stroke();
       }
     }
 
-    // AC units
-    if (b.hasAC) {
-      for (let ay = by + 60; ay < by + b.h - 40; ay += 80 + Math.random() * 40) {
-        const ax = bx + b.w - 12;
-        ctx.fillStyle = "#555566";
-        ctx.fillRect(ax, ay, 10, 8);
-        ctx.strokeStyle = "rgba(255,255,255,0.1)";
-        ctx.strokeRect(ax, ay, 10, 8);
-      }
-    }
-
-    // Sign (neon style)
-    if (b.h > 150) {
-      const signY = by + b.h * 0.7;
+    // ─── Sign (neon) ───
+    if (b.h > 200) {
+      const signY = by + b.h * 0.75;
       ctx.font = "bold 9px monospace";
       ctx.fillStyle = b.signColor;
       ctx.shadowColor = b.signColor;
-      ctx.shadowBlur = 6;
+      ctx.shadowBlur = 8;
       ctx.fillText(b.signText, bx + 8, signY);
       ctx.shadowBlur = 0;
     }
 
-    // Billboard
-    if (b.hasBillboard) {
-      const bbY = by - 40;
-      ctx.fillStyle = "#222";
-      ctx.fillRect(bx + 10, bbY, b.w - 20, 35);
-      ctx.strokeStyle = b.billboardColor;
-      ctx.lineWidth = 2;
-      ctx.strokeRect(bx + 10, bbY, b.w - 20, 35);
-      ctx.font = "bold 8px monospace";
-      ctx.fillStyle = b.billboardColor;
-      const bbText = BILLBOARD_TEXTS[Math.floor(b.x / 100) % BILLBOARD_TEXTS.length];
-      ctx.fillText(bbText, bx + 15, bbY + 20);
+    // ─── Marvel building special features ───
+    if (b.type === "marvel" && b.marvelName) {
+      // Large sign at top
+      ctx.font = "bold 11px monospace";
+      ctx.fillStyle = b.accentColor;
+      ctx.shadowColor = b.accentColor;
+      ctx.shadowBlur = 12;
+      ctx.fillText(b.marvelName, bx + 10, by + 25);
+      ctx.shadowBlur = 0;
+
+      // Accent stripe
+      ctx.fillStyle = b.accentColor;
+      ctx.globalAlpha = 0.3;
+      ctx.fillRect(bx, by, b.w, 4);
+      ctx.fillRect(bx, by + b.h - 4, b.w, 4);
+      ctx.globalAlpha = 1;
     }
 
-    // Water tower on tall buildings
-    if (b.h > 400 && b.style < 2) {
-      const wtX = bx + b.w * 0.3;
-      const wtY = by - 20;
-      ctx.fillStyle = "#3a2a1a";
-      ctx.fillRect(wtX, wtY, b.w * 0.4, 18);
-      // Legs
-      ctx.strokeStyle = "#555";
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(wtX + 5, wtY + 18); ctx.lineTo(wtX + 5, by);
-      ctx.moveTo(wtX + b.w * 0.4 - 5, wtY + 18); ctx.lineTo(wtX + b.w * 0.4 - 5, by);
-      ctx.stroke();
+    // ─── Roof details ───
+    switch (b.roofStyle) {
+      case 0: // Water tower
+        if (b.h > 400) {
+          ctx.fillStyle = "#3a2a1a";
+          ctx.fillRect(bx + b.w * 0.3, by - 18, b.w * 0.4, 16);
+          ctx.strokeStyle = "#222";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(bx + b.w * 0.35, by); ctx.lineTo(bx + b.w * 0.35, by - 2);
+          ctx.moveTo(bx + b.w * 0.65, by); ctx.lineTo(bx + b.w * 0.65, by - 2);
+          ctx.stroke();
+        }
+        break;
+      case 1: // Antenna
+        ctx.strokeStyle = "#555";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(bx + b.w / 2, by);
+        ctx.lineTo(bx + b.w / 2, by - 25);
+        ctx.stroke();
+        // Blinking light
+        if (Math.sin(time * 3) > 0) {
+          ctx.fillStyle = "#ff0000";
+          ctx.beginPath();
+          ctx.arc(bx + b.w / 2, by - 25, 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        break;
+      case 2: // AC units
+        for (let i = 0; i < 3; i++) {
+          ctx.fillStyle = "#444";
+          ctx.fillRect(bx + 10 + i * 25, by - 8, 18, 8);
+          ctx.strokeStyle = "#222";
+          ctx.strokeRect(bx + 10 + i * 25, by - 8, 18, 8);
+        }
+        break;
     }
   }, []);
 
@@ -557,70 +704,121 @@ export default function Home() {
     const px = prop.x - camX;
     const py = groundY;
 
+    // Multi-pass: shadow → fill → outline
     switch (prop.type) {
-      case "lamp":
-        ctx.strokeStyle = "#555";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(px, py);
-        ctx.lineTo(px, py - 60);
-        ctx.lineTo(px + 8, py - 65);
-        ctx.stroke();
-        // Light glow
-        ctx.fillStyle = "rgba(255,220,130,0.3)";
-        ctx.beginPath();
-        ctx.arc(px + 8, py - 65, 12, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = prop.color;
-        ctx.beginPath();
-        ctx.arc(px + 8, py - 65, 3, 0, Math.PI * 2);
-        ctx.fill();
-        break;
-      case "hydrant":
-        ctx.fillStyle = prop.color;
-        ctx.fillRect(px - 3, py - 14, 6, 14);
-        ctx.fillRect(px - 5, py - 12, 10, 4);
-        break;
-      case "trash":
-        ctx.fillStyle = prop.color;
-        ctx.fillRect(px - 6, py - 16, 12, 16);
+      case "lamp": {
+        // Shadow
+        ctx.fillStyle = "rgba(0,0,0,0.15)";
+        ctx.fillRect(px - 1 + 2, py - 68 + 2, 4, 70);
+        // Pole (fill)
         ctx.fillStyle = "#333";
-        ctx.fillRect(px - 7, py - 18, 14, 3);
-        break;
-      case "car":
+        ctx.fillRect(px - 1.5, py - 70, 3, 70);
+        // Arm
+        ctx.fillRect(px, py - 72, 12, 2.5);
+        // Lamp housing (multi-layer)
+        ctx.fillStyle = "rgba(255,220,100,0.15)";
+        ctx.beginPath(); ctx.arc(px + 12, py - 72, 14, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "rgba(255,220,100,0.3)";
+        ctx.beginPath(); ctx.arc(px + 12, py - 72, 8, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = prop.color;
+        ctx.beginPath(); ctx.arc(px + 12, py - 72, 4, 0, Math.PI * 2); ctx.fill();
+        // Ink outline
+        ctx.strokeStyle = "#000";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(px, py); ctx.lineTo(px, py - 70); ctx.lineTo(px + 12, py - 72);
+        ctx.stroke();
+        break;
+      }
+      case "hydrant": {
+        const shape = (c: CanvasRenderingContext2D) => {
+          c.beginPath();
+          c.moveTo(px - 4, py); c.lineTo(px - 4, py - 14);
+          c.lineTo(px - 6, py - 14); c.lineTo(px - 6, py - 11);
+          c.lineTo(px - 4, py - 11); c.lineTo(px - 3, py - 16);
+          c.lineTo(px + 3, py - 16); c.lineTo(px + 4, py - 11);
+          c.lineTo(px + 6, py - 11); c.lineTo(px + 6, py - 14);
+          c.lineTo(px + 4, py - 14); c.lineTo(px + 4, py);
+          c.closePath();
+        };
+        drawCelShape(ctx, shape, prop.color, "#000", 2);
+        break;
+      }
+      case "car": {
+        // Shadow
+        ctx.fillStyle = "rgba(0,0,0,0.2)";
+        ctx.fillRect(px - 18, py - 2, 36, 4);
         // Body
+        ctx.fillStyle = prop.color;
         ctx.fillRect(px - 20, py - 12, 40, 10);
-        // Roof
-        ctx.fillRect(px - 10, py - 18, 20, 7);
+        ctx.fillRect(px - 12, py - 19, 24, 8);
+        // Outline
+        ctx.strokeStyle = "#000";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(px - 20, py - 12, 40, 10);
+        ctx.strokeRect(px - 12, py - 19, 24, 8);
         // Wheels
         ctx.fillStyle = "#111";
         ctx.beginPath();
         ctx.arc(px - 12, py - 2, 4, 0, Math.PI * 2);
         ctx.arc(px + 12, py - 2, 4, 0, Math.PI * 2);
         ctx.fill();
-        // Windshield
-        ctx.fillStyle = "rgba(100,180,255,0.4)";
-        ctx.fillRect(px - 9, py - 17, 8, 5);
-        ctx.fillRect(px + 1, py - 17, 8, 5);
-        break;
-      case "sign":
-        ctx.strokeStyle = "#666";
-        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = "#000"; ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.moveTo(px, py);
-        ctx.lineTo(px, py - 35);
-        ctx.stroke();
-        ctx.fillStyle = prop.color;
-        ctx.fillRect(px - 8, py - 40, 16, 10);
-        ctx.font = "5px monospace";
-        ctx.fillStyle = "#000";
-        ctx.fillText("ONE", px - 5, py - 33);
+        ctx.arc(px - 12, py - 2, 4, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(px + 12, py - 2, 4, 0, Math.PI * 2); ctx.stroke();
+        // Windshield
+        ctx.fillStyle = "rgba(100,180,255,0.5)";
+        ctx.fillRect(px - 10, py - 18, 9, 6);
+        ctx.fillRect(px + 1, py - 18, 9, 6);
         break;
+      }
+      case "mailbox": {
+        ctx.fillStyle = "rgba(0,0,0,0.15)";
+        ctx.fillRect(px - 5 + 2, py - 22 + 2, 10, 22);
+        ctx.fillStyle = prop.color;
+        ctx.fillRect(px - 5, py - 22, 10, 22);
+        ctx.fillRect(px - 6, py - 24, 12, 4);
+        ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5;
+        ctx.strokeRect(px - 5, py - 22, 10, 22);
+        break;
+      }
+      case "tree": {
+        ctx.fillStyle = "#3a2a1a";
+        ctx.fillRect(px - 2, py - 30, 4, 30);
+        ctx.fillStyle = prop.color;
+        ctx.beginPath(); ctx.arc(px, py - 40, 14, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(px, py - 40, 14, 0, Math.PI * 2); ctx.stroke();
+        break;
+      }
+      case "bench": {
+        ctx.fillStyle = prop.color;
+        ctx.fillRect(px - 12, py - 10, 24, 3);
+        ctx.fillRect(px - 12, py - 16, 24, 3);
+        ctx.fillStyle = "#222";
+        ctx.fillRect(px - 10, py - 10, 2, 10);
+        ctx.fillRect(px + 8, py - 10, 2, 10);
+        ctx.strokeStyle = "#000"; ctx.lineWidth = 1;
+        ctx.strokeRect(px - 12, py - 16, 24, 9);
+        break;
+      }
+      case "trash": {
+        ctx.fillStyle = "rgba(0,0,0,0.15)";
+        ctx.fillRect(px - 5 + 2, py - 16 + 2, 10, 16);
+        ctx.fillStyle = prop.color;
+        ctx.fillRect(px - 5, py - 16, 10, 16);
+        ctx.fillStyle = "#333";
+        ctx.fillRect(px - 6, py - 18, 12, 3);
+        ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5;
+        ctx.strokeRect(px - 5, py - 16, 10, 16);
+        break;
+      }
     }
   }, []);
 
-  const drawSpidey = useCallback((ctx: CanvasRenderingContext2D, state: State) => {
+  const drawSpidey = useCallback((ctx: CanvasRenderingContext2D, state: GameState) => {
     const { px, py, vx, vy, onGround, webs, walkPhase, swingPhase } = state;
     const screenX = px - state.camX;
     const screenY = py - state.camY;
@@ -631,218 +829,180 @@ export default function Home() {
     const speed = Math.sqrt(vx * vx + vy * vy);
     const moveAngle = Math.atan2(vy, vx);
 
-    // Body rotation based on state
+    // Body rotation
     let bodyRot = 0;
-    if (!onGround && webs.length > 0) {
-      bodyRot = moveAngle * 0.4;
-    } else if (!onGround) {
-      bodyRot = moveAngle * 0.2;
-    }
+    if (!onGround && webs.length > 0) bodyRot = moveAngle * 0.35;
+    else if (!onGround) bodyRot = moveAngle * 0.2;
     ctx.rotate(bodyRot);
 
-    const scale = 2.2; // Bigger character for closer camera
-    ctx.scale(scale, scale);
+    // Character scale (smaller than before — camera is zoomed)
+    const s = 1.6;
+    ctx.scale(s, s);
+
+    // ─── IK Target positions ───
+    const upperArm = 10, forearm = 9;
+    const thigh = 11, shin = 10;
+
+    let rArmTarget: V2, lArmTarget: V2;
+    let rLegTarget: V2, lLegTarget: V2;
+
+    if (onGround) {
+      const wk = walkPhase;
+      rArmTarget = { x: 8 + Math.sin(wk) * 6, y: -4 + Math.cos(wk) * 3 };
+      lArmTarget = { x: -8 - Math.sin(wk) * 6, y: -4 - Math.cos(wk) * 3 };
+      rLegTarget = { x: 3 + Math.sin(wk) * 8, y: 20 };
+      lLegTarget = { x: -3 - Math.sin(wk) * 8, y: 20 };
+    } else if (webs.length > 0) {
+      // Arms reach toward web anchors
+      const w0 = webs[0];
+      const rDir = Math.atan2(w0.anchor.y - py, w0.anchor.x - px) - bodyRot;
+      rArmTarget = { x: Math.cos(rDir) * 18, y: Math.sin(rDir) * 18 };
+
+      if (webs.length >= 2) {
+        const w1 = webs[1];
+        const lDir = Math.atan2(w1.anchor.y - py, w1.anchor.x - px) - bodyRot;
+        lArmTarget = { x: Math.cos(lDir) * 18, y: Math.sin(lDir) * 18 };
+      } else {
+        lArmTarget = { x: -10 + Math.sin(swingPhase) * 3, y: 5 + Math.cos(swingPhase) * 4 };
+      }
+
+      // Legs trail behind
+      const legSwing = Math.sin(swingPhase * 0.7);
+      rLegTarget = { x: 4 + legSwing * 3, y: 18 + Math.abs(legSwing) * 3 };
+      lLegTarget = { x: -2 - legSwing * 2, y: 20 + Math.abs(legSwing) * 2 };
+    } else {
+      // Freefall — spread
+      rArmTarget = { x: 12, y: -8 };
+      lArmTarget = { x: -12, y: -8 };
+      rLegTarget = { x: 5, y: 19 };
+      lLegTarget = { x: -5, y: 19 };
+    }
+
+    // Solve IK
+    const rShoulder: V2 = { x: 4, y: -5 };
+    const lShoulder: V2 = { x: -4, y: -5 };
+    const rHip: V2 = { x: 2, y: 7 };
+    const lHip: V2 = { x: -2, y: 7 };
+
+    const rArm = solveIK2Bone(rShoulder, rArmTarget, upperArm, forearm, -1);
+    const lArm = solveIK2Bone(lShoulder, lArmTarget, upperArm, forearm, 1);
+    const rLeg = solveIK2Bone(rHip, rLegTarget, thigh, shin, 1);
+    const lLeg = solveIK2Bone(lHip, lLegTarget, thigh, shin, -1);
+
+    // ─── Draw limbs ───
 
     // Speed glow
-    if (speed > 400) {
-      const gAlpha = Math.min((speed - 400) / 1500, 0.3);
-      const glow = ctx.createRadialGradient(0, 0, 5, 0, 0, 25);
+    if (speed > 350) {
+      const gAlpha = Math.min((speed - 350) / 2000, 0.2);
+      const glow = ctx.createRadialGradient(0, 0, 3, 0, 0, 20);
       glow.addColorStop(0, `rgba(200, 50, 50, ${gAlpha})`);
       glow.addColorStop(1, "rgba(200, 50, 50, 0)");
       ctx.fillStyle = glow;
+      ctx.beginPath(); ctx.arc(0, 0, 20, 0, Math.PI * 2); ctx.fill();
+    }
+
+    const drawLimb = (start: V2, joint: V2, end: V2, color: string, width: number) => {
+      // Shadow
+      ctx.strokeStyle = "rgba(0,0,0,0.3)";
+      ctx.lineWidth = width + 2;
+      ctx.lineCap = "round"; ctx.lineJoin = "round";
       ctx.beginPath();
-      ctx.arc(0, 0, 25, 0, Math.PI * 2);
-      ctx.fill();
-    }
+      ctx.moveTo(start.x + 1, start.y + 1);
+      ctx.lineTo(joint.x + 1, joint.y + 1);
+      ctx.lineTo(end.x + 1, end.y + 1);
+      ctx.stroke();
 
-    // Procedural limb positions
-    let armLAngle: number, armRAngle: number;
-    let legLAngle: number, legRAngle: number;
+      // Fill
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.moveTo(start.x, start.y);
+      ctx.lineTo(joint.x, joint.y);
+      ctx.lineTo(end.x, end.y);
+      ctx.stroke();
 
-    if (onGround) {
-      // Walking animation
-      armLAngle = Math.sin(walkPhase) * 0.6;
-      armRAngle = -Math.sin(walkPhase) * 0.6;
-      legLAngle = -Math.sin(walkPhase) * 0.5;
-      legRAngle = Math.sin(walkPhase) * 0.5;
-    } else if (webs.length > 0) {
-      // Swing pose - arms reach toward anchors
-      const swingOsc = Math.sin(swingPhase);
-      armRAngle = webs.length >= 1 ? Math.atan2(state.armReachR.y, state.armReachR.x) - bodyRot : -1.2 + swingOsc * 0.3;
-      armLAngle = webs.length >= 2 ? Math.atan2(state.armReachL.y, state.armReachL.x) - bodyRot : 0.8 + swingOsc * 0.2;
-      legLAngle = 0.3 + swingOsc * 0.2;
-      legRAngle = -0.2 + swingOsc * 0.15;
-    } else {
-      // Free fall pose
-      armLAngle = -0.8;
-      armRAngle = -1.0;
-      legLAngle = 0.2;
-      legRAngle = 0.3;
-    }
-
-    // ─── Draw character ───
+      // Outline
+      ctx.strokeStyle = "#000";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(start.x, start.y);
+      ctx.lineTo(joint.x, joint.y);
+      ctx.lineTo(end.x, end.y);
+      ctx.stroke();
+    };
 
     // Legs (blue)
-    ctx.strokeStyle = "#1a3a8a";
-    ctx.lineWidth = 3.5;
-    ctx.lineCap = "round";
+    drawLimb(lHip, lLeg.joint, lLeg.end, "#1a3a8a", 4);
+    drawLimb(rHip, rLeg.joint, rLeg.end, "#1a3a8a", 4);
 
-    // Left leg
+    // Torso
     ctx.save();
-    ctx.rotate(legLAngle);
-    ctx.beginPath();
-    ctx.moveTo(-2, 8);
-    ctx.lineTo(-4, 16);
-    ctx.lineTo(-3, 22);
-    ctx.stroke();
-    // Hatching on leg shadow
-    ctx.strokeStyle = "rgba(0,0,0,0.3)";
-    ctx.lineWidth = 0.5;
-    for (let i = 10; i < 20; i += 2) {
-      ctx.beginPath();
-      ctx.moveTo(-5, i);
-      ctx.lineTo(-2, i);
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    // Right leg
-    ctx.save();
-    ctx.rotate(legRAngle);
-    ctx.strokeStyle = "#1a3a8a";
-    ctx.lineWidth = 3.5;
-    ctx.beginPath();
-    ctx.moveTo(2, 8);
-    ctx.lineTo(4, 16);
-    ctx.lineTo(3, 22);
-    ctx.stroke();
-    ctx.restore();
-
-    // Torso (red with web pattern)
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 5.5, 9, 0, 0, Math.PI * 2);
+    // Shadow
+    ctx.fillStyle = "rgba(0,0,0,0.25)";
+    ctx.beginPath(); ctx.ellipse(1.5, 1.5, 6, 10, 0, 0, Math.PI * 2); ctx.fill();
+    // Fill
     ctx.fillStyle = "#cc0000";
-    ctx.fill();
-    ctx.strokeStyle = "rgba(0,0,0,0.6)";
-    ctx.lineWidth = 0.3;
-    // Web pattern lines on torso
-    for (let i = -8; i <= 8; i += 3) {
-      ctx.beginPath();
-      ctx.moveTo(-5, i);
-      ctx.lineTo(5, i);
-      ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(0, 0, 6, 10, 0, 0, Math.PI * 2); ctx.fill();
+    // Diagonal hatching on torso shadow side
+    drawDiagonalHatch(ctx, -6, -10, 6, 20, 0.4, 3);
+    // Ben-Day on highlight side
+    drawBenDayDots(ctx, 0, -10, 6, 20, 1.2, 4, "rgba(255,100,100,0.15)");
+    // Web pattern
+    ctx.strokeStyle = "rgba(0,0,0,0.5)";
+    ctx.lineWidth = 0.4;
+    for (let i = -9; i <= 9; i += 3.5) {
+      ctx.beginPath(); ctx.moveTo(-6, i); ctx.lineTo(6, i); ctx.stroke();
     }
-    // Vertical web lines
-    ctx.beginPath();
-    ctx.moveTo(0, -9);
-    ctx.lineTo(0, 9);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(-3, -8);
-    ctx.lineTo(-4, 8);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(3, -8);
-    ctx.lineTo(4, 8);
-    ctx.stroke();
-
-    // Shadow hatching on torso left
-    ctx.save();
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 5.5, 9, 0, 0, Math.PI * 2);
-    ctx.clip();
-    ctx.strokeStyle = "rgba(0,0,0,0.25)";
-    ctx.lineWidth = 0.7;
-    for (let i = -9; i <= 9; i += 2) {
-      ctx.beginPath();
-      ctx.moveTo(-6, i);
-      ctx.lineTo(-2, i);
-      ctx.stroke();
-    }
+    ctx.beginPath(); ctx.moveTo(0, -10); ctx.lineTo(0, 10); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-3.5, -9); ctx.lineTo(-4, 9); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(3.5, -9); ctx.lineTo(4, 9); ctx.stroke();
+    // Ink outline
+    ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.ellipse(0, 0, 6, 10, 0, 0, Math.PI * 2); ctx.stroke();
     ctx.restore();
 
-    // Arms
-    // Left arm
-    ctx.save();
-    ctx.rotate(armLAngle);
-    ctx.strokeStyle = "#cc0000";
-    ctx.lineWidth = 3;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(-4, -5);
-    ctx.lineTo(-10, -10);
-    ctx.lineTo(-14, -8);
-    ctx.stroke();
-    // Blue underarm
-    ctx.strokeStyle = "#1a3a8a";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(-10, -9);
-    ctx.lineTo(-14, -7);
-    ctx.stroke();
-    ctx.restore();
-
-    // Right arm
-    ctx.save();
-    ctx.rotate(armRAngle);
-    ctx.strokeStyle = "#cc0000";
-    ctx.lineWidth = 3;
-    ctx.lineCap = "round";
-    ctx.beginPath();
-    ctx.moveTo(4, -5);
-    ctx.lineTo(10, -10);
-    ctx.lineTo(14, -8);
-    ctx.stroke();
-    ctx.strokeStyle = "#1a3a8a";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(10, -9);
-    ctx.lineTo(14, -7);
-    ctx.stroke();
-    ctx.restore();
+    // Arms (red with blue underside)
+    drawLimb(lShoulder, lArm.joint, lArm.end, "#cc0000", 3.5);
+    drawLimb(rShoulder, rArm.joint, rArm.end, "#cc0000", 3.5);
 
     // Head
-    ctx.beginPath();
-    ctx.ellipse(0, -12, 5, 5.5, 0, 0, Math.PI * 2);
+    ctx.save();
+    // Shadow
+    ctx.fillStyle = "rgba(0,0,0,0.2)";
+    ctx.beginPath(); ctx.ellipse(1.5, -12.5, 5.5, 6, 0, 0, Math.PI * 2); ctx.fill();
+    // Fill
     ctx.fillStyle = "#cc0000";
-    ctx.fill();
-    // Web pattern on head
-    ctx.strokeStyle = "rgba(0,0,0,0.5)";
-    ctx.lineWidth = 0.3;
-    for (let a = 0; a < Math.PI * 2; a += 0.5) {
+    ctx.beginPath(); ctx.ellipse(0, -13, 5.5, 6, 0, 0, Math.PI * 2); ctx.fill();
+    // Hatching on head
+    drawDiagonalHatch(ctx, -5.5, -19, 5, 12, 0.3, 3);
+    // Web pattern (radial)
+    ctx.strokeStyle = "rgba(0,0,0,0.45)";
+    ctx.lineWidth = 0.4;
+    for (let a = 0; a < Math.PI * 2; a += 0.45) {
       ctx.beginPath();
-      ctx.moveTo(0, -12);
-      ctx.lineTo(Math.cos(a) * 5, -12 + Math.sin(a) * 5.5);
+      ctx.moveTo(0, -13);
+      ctx.lineTo(Math.cos(a) * 5.5, -13 + Math.sin(a) * 6);
       ctx.stroke();
     }
-    // Concentric web rings
-    for (let r = 2; r <= 5; r += 1.5) {
-      ctx.beginPath();
-      ctx.ellipse(0, -12, r, r * 1.1, 0, 0, Math.PI * 2);
-      ctx.stroke();
+    for (let r = 2; r <= 5; r += 1.8) {
+      ctx.beginPath(); ctx.ellipse(0, -13, r, r * 1.1, 0, 0, Math.PI * 2); ctx.stroke();
     }
+    // Ink outline
+    ctx.strokeStyle = "#000"; ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.ellipse(0, -13, 5.5, 6, 0, 0, Math.PI * 2); ctx.stroke();
 
-    // Eyes (large, angular, white - Ditko style)
+    // Eyes (Ditko angular)
     ctx.fillStyle = "#ffffff";
     ctx.beginPath();
-    ctx.moveTo(-3.5, -14);
-    ctx.lineTo(-1.5, -16);
-    ctx.lineTo(0, -13.5);
-    ctx.lineTo(-2, -11.5);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = "#000";
-    ctx.lineWidth = 0.5;
-    ctx.stroke();
+    ctx.moveTo(-4, -15); ctx.lineTo(-1.5, -17.5); ctx.lineTo(0.5, -14); ctx.lineTo(-2, -12);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "#000"; ctx.lineWidth = 0.8; ctx.stroke();
 
     ctx.beginPath();
-    ctx.moveTo(1.5, -14);
-    ctx.lineTo(3.5, -16);
-    ctx.lineTo(5, -13.5);
-    ctx.lineTo(3, -11.5);
-    ctx.closePath();
-    ctx.fill();
+    ctx.moveTo(1.5, -15); ctx.lineTo(4, -17.5); ctx.lineTo(5.5, -14); ctx.lineTo(3, -12);
+    ctx.closePath(); ctx.fill();
     ctx.stroke();
+    ctx.restore();
 
     ctx.restore();
   }, []);
@@ -855,101 +1015,107 @@ export default function Home() {
 
     const w = canvas.width;
     const h = canvas.height;
-    const groundY = h - GROUND_Y_OFFSET;
+
+    // Clear
+    ctx.clearRect(0, 0, w, h);
+
+    // Apply zoom
+    ctx.save();
+    ctx.scale(ZOOM, ZOOM);
+
+    const zw = w / ZOOM;
+    const zh = h / ZOOM;
+    const groundY = zh - GROUND_Y_OFFSET;
 
     // ─── Sky ───
-    const sky = ctx.createLinearGradient(0, 0, 0, h);
-    sky.addColorStop(0, "#0a0e27");
-    sky.addColorStop(0.4, "#1a0a3e");
-    sky.addColorStop(0.8, "#2d1b69");
-    sky.addColorStop(1, "#1a0533");
+    const sky = ctx.createLinearGradient(0, 0, 0, zh);
+    sky.addColorStop(0, "#060818");
+    sky.addColorStop(0.3, "#0f0a2a");
+    sky.addColorStop(0.7, "#1a1040");
+    sky.addColorStop(1, "#0a0520");
     ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, w, h);
+    ctx.fillRect(0, 0, zw, zh);
 
     // Stars
     const starR = sr(77);
-    ctx.fillStyle = "#fff";
-    for (let i = 0; i < 60; i++) {
-      const sx = (starR() * w * 2 - state.camX * 0.01) % w;
-      const sy = starR() * h * 0.35;
-      ctx.globalAlpha = 0.2 + Math.sin(state.time * 1.5 + i * 0.7) * 0.15;
-      ctx.fillRect(sx, sy, 1 + starR(), 1 + starR());
+    for (let i = 0; i < 40; i++) {
+      const sx = (starR() * zw * 3 - state.camX * 0.005) % zw;
+      const sy = starR() * zh * 0.3;
+      const twinkle = 0.15 + Math.sin(state.time * 1.2 + i * 0.9) * 0.1;
+      ctx.fillStyle = `rgba(255,255,255,${twinkle})`;
+      ctx.fillRect(sx, sy, 1.5, 1.5);
     }
-    ctx.globalAlpha = 1;
 
-    // ─── Far background buildings (with chromatic aberration) ───
-    ctx.save();
+    // ─── Far background (chromatic aberration) ───
     for (const b of state.buildings) {
-      if (b.h < 300) {
-        const farX = b.x - state.camX * 0.15;
-        if (farX + b.w < -50 || farX > w + 50) continue;
-        const farY = groundY - b.h * 0.4;
-        // Chromatic aberration - RGB split
-        ctx.globalAlpha = 0.15;
-        ctx.fillStyle = "rgba(255,50,50,0.3)";
-        ctx.fillRect(farX - 2, farY, b.w * 0.7, b.h * 0.4);
-        ctx.fillStyle = "rgba(50,50,255,0.3)";
-        ctx.fillRect(farX + 2, farY, b.w * 0.7, b.h * 0.4);
-        ctx.fillStyle = "#1a1a3a";
-        ctx.globalAlpha = 0.25;
-        ctx.fillRect(farX, farY, b.w * 0.7, b.h * 0.4);
-      }
+      const farX = (b.x - state.camX) * 0.12;
+      if (farX + b.w * 0.5 < -50 || farX > zw + 50) continue;
+      const farH = b.h * 0.3;
+      const farY = groundY - farH;
+
+      // RGB channel split (6px offset for visibility)
+      ctx.globalAlpha = 0.12;
+      ctx.fillStyle = "#ff3333";
+      ctx.fillRect(farX - 5, farY, b.w * 0.5, farH);
+      ctx.fillStyle = "#3333ff";
+      ctx.fillRect(farX + 5, farY, b.w * 0.5, farH);
+      ctx.fillStyle = "#33ff33";
+      ctx.fillRect(farX, farY, b.w * 0.5, farH);
+      ctx.globalAlpha = 0.2;
+      ctx.fillStyle = "#0a0a1a";
+      ctx.fillRect(farX, farY, b.w * 0.5, farH);
     }
-    ctx.restore();
     ctx.globalAlpha = 1;
 
-    // ─── Mid buildings ───
+    // ─── Mid background ───
     for (const b of state.buildings) {
-      if (b.h >= 200 && b.h < 350) {
-        const midX = b.x - state.camX * 0.5;
-        if (midX + b.w < -50 || midX > w + 50) continue;
-        const midY = groundY - b.h * 0.7;
-        ctx.fillStyle = b.color;
-        ctx.globalAlpha = 0.5;
-        ctx.fillRect(midX, midY, b.w * 0.85, b.h * 0.7);
-        // Hatching
-        ctx.strokeStyle = "rgba(0,0,0,0.2)";
-        ctx.lineWidth = 0.5;
-        for (let ly = midY; ly < midY + b.h * 0.25; ly += 3) {
-          ctx.beginPath();
-          ctx.moveTo(midX, ly);
-          ctx.lineTo(midX + b.w * 0.3, ly);
-          ctx.stroke();
-        }
-      }
+      const midX = (b.x - state.camX) * 0.4;
+      if (midX + b.w * 0.7 < -50 || midX > zw + 50) continue;
+      const midH = b.h * 0.55;
+      const midY = groundY - midH;
+      ctx.fillStyle = b.color;
+      ctx.globalAlpha = 0.35;
+      ctx.fillRect(midX, midY, b.w * 0.7, midH);
+      // Subtle hatching
+      drawDiagonalHatch(ctx, midX, midY, b.w * 0.25, midH, 0.15, 6);
     }
     ctx.globalAlpha = 1;
 
-    // ─── Near buildings (full detail) ───
-    const nearBuildings = state.buildings.filter(b => {
+    // ─── Near buildings ───
+    for (const b of state.buildings) {
       const bx = b.x - state.camX;
-      return bx + b.w > -100 && bx < w + 100;
-    });
-    for (const b of nearBuildings) {
-      drawBuilding(ctx, b, groundY, state.camX, state.camY, state.time);
+      if (bx + b.w < -50 || bx > zw + 50) continue;
+      drawBuilding(ctx, b, groundY, state.camX, state.time);
     }
 
-    // ─── Street / Ground ───
+    // ─── Street ───
     // Sidewalk
-    ctx.fillStyle = "#2a2a3a";
-    ctx.fillRect(0, groundY, w, GROUND_Y_OFFSET);
-    // Curb
-    ctx.fillStyle = "#444455";
-    ctx.fillRect(0, groundY, w, 3);
-    // Road markings
+    ctx.fillStyle = "#1a1a25";
+    ctx.fillRect(0, groundY, zw, GROUND_Y_OFFSET);
+    // Curb (multi-pass)
+    ctx.fillStyle = "rgba(0,0,0,0.3)";
+    ctx.fillRect(0, groundY + 2, zw, 4);
+    ctx.fillStyle = "#333340";
+    ctx.fillRect(0, groundY, zw, 4);
+    ctx.strokeStyle = "#000"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, groundY + 4); ctx.lineTo(zw, groundY + 4); ctx.stroke();
+    // Road
+    ctx.fillStyle = "#111118";
+    ctx.fillRect(0, groundY + 20, zw, GROUND_Y_OFFSET - 20);
+    // Dashed center line
     ctx.strokeStyle = "#ffcc00";
     ctx.lineWidth = 2;
-    ctx.setLineDash([20, 15]);
+    ctx.setLineDash([18, 12]);
     ctx.beginPath();
-    ctx.moveTo(0, groundY + 40);
-    ctx.lineTo(w, groundY + 40);
+    ctx.moveTo(0, groundY + 50);
+    ctx.lineTo(zw, groundY + 50);
     ctx.stroke();
     ctx.setLineDash([]);
 
     // Street props
     for (const prop of state.streetProps) {
       const propScreenX = prop.x - state.camX;
-      if (propScreenX < -50 || propScreenX > w + 50) continue;
+      if (propScreenX < -30 || propScreenX > zw + 30) continue;
       drawStreetProp(ctx, prop, groundY, state.camX);
     }
 
@@ -961,36 +1127,29 @@ export default function Home() {
       const playerScreenX = state.px - state.camX;
       const playerScreenY = state.py - state.camY;
 
-      // Wrist position (procedural)
-      const wristOffX = i === 0 ? 14 * 2.2 : -14 * 2.2;
-      const wristOffY = -8 * 2.2;
-      const wristX = playerScreenX + wristOffX * Math.cos(0);
-      const wristY = playerScreenY + wristOffY;
+      // Catenary curve
+      const midX = (playerScreenX + ax) / 2;
+      const midY = (playerScreenY + ay) / 2 + 12 * Math.max(0, 1 - web.age * 2);
 
-      // Web glow
+      // Glow
       ctx.beginPath();
-      ctx.moveTo(wristX, wristY);
-      // Catenary curve approximation
-      const midX = (wristX + ax) / 2;
-      const midY = (wristY + ay) / 2 + 15 * (1 - Math.min(web.age, 1));
+      ctx.moveTo(playerScreenX, playerScreenY - 8);
       ctx.quadraticCurveTo(midX, midY, ax, ay);
-      ctx.strokeStyle = "rgba(200,230,255,0.3)";
+      ctx.strokeStyle = "rgba(200,230,255,0.25)";
       ctx.lineWidth = 3;
       ctx.stroke();
 
-      // Web line
+      // Line
       ctx.beginPath();
-      ctx.moveTo(wristX, wristY);
+      ctx.moveTo(playerScreenX, playerScreenY - 8);
       ctx.quadraticCurveTo(midX, midY, ax, ay);
-      ctx.strokeStyle = "#ffffff";
+      ctx.strokeStyle = "#fff";
       ctx.lineWidth = 1.2;
       ctx.stroke();
 
-      // Anchor burst
-      ctx.beginPath();
-      ctx.arc(ax, ay, 3, 0, Math.PI * 2);
-      ctx.fillStyle = "#ffffff";
-      ctx.fill();
+      // Anchor point
+      ctx.fillStyle = "#fff";
+      ctx.beginPath(); ctx.arc(ax, ay, 2.5, 0, Math.PI * 2); ctx.fill();
     }
 
     // ─── Spider-Man ───
@@ -1002,51 +1161,55 @@ export default function Home() {
       const ppy = p.y - state.camY;
       ctx.beginPath();
       ctx.arc(ppx, ppy, p.size * p.life, 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(200,230,255,${p.life})`;
+      ctx.fillStyle = `rgba(200,230,255,${p.life * 0.8})`;
       ctx.fill();
     }
 
-    // ─── Lens flare (MCU cinematic) ───
+    ctx.restore(); // End zoom
+
+    // ─── Post-processing (full res, outside zoom) ───
+
+    // Lens flare
     const speed = Math.sqrt(state.vx * state.vx + state.vy * state.vy);
-    if (speed > 500) {
-      const fAlpha = Math.min((speed - 500) / 1500, 0.15);
-      const flare = ctx.createRadialGradient(w * 0.75, h * 0.15, 0, w * 0.75, h * 0.15, 180);
+    if (speed > 450) {
+      const fAlpha = Math.min((speed - 450) / 1800, 0.12);
+      const flare = ctx.createRadialGradient(w * 0.8, h * 0.12, 0, w * 0.8, h * 0.12, 200);
       flare.addColorStop(0, `rgba(255,200,100,${fAlpha})`);
       flare.addColorStop(1, "rgba(255,200,100,0)");
       ctx.fillStyle = flare;
       ctx.fillRect(0, 0, w, h);
     }
 
-    // ─── Vignette ───
-    const vig = ctx.createRadialGradient(w / 2, h / 2, h * 0.35, w / 2, h / 2, h * 0.85);
+    // Vignette
+    const vig = ctx.createRadialGradient(w / 2, h / 2, h * 0.3, w / 2, h / 2, h * 0.9);
     vig.addColorStop(0, "rgba(0,0,0,0)");
-    vig.addColorStop(1, "rgba(0,0,0,0.5)");
+    vig.addColorStop(1, "rgba(0,0,0,0.55)");
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, w, h);
 
-    // ─── Speed lines (Spider-Verse) ───
-    if (speed > 600) {
-      const lineCount = Math.floor((speed - 600) / 100);
-      ctx.strokeStyle = "rgba(255,255,255,0.1)";
-      ctx.lineWidth = 1;
-      for (let i = 0; i < Math.min(lineCount, 8); i++) {
+    // Speed lines
+    if (speed > 550) {
+      const lineCount = Math.min(Math.floor((speed - 550) / 80), 10);
+      ctx.strokeStyle = "rgba(255,255,255,0.08)";
+      ctx.lineWidth = 1.5;
+      for (let i = 0; i < lineCount; i++) {
         const lx = Math.random() * w;
         const ly = Math.random() * h;
-        const len = 30 + Math.random() * 50;
+        const len = 40 + Math.random() * 60;
         ctx.beginPath();
         ctx.moveTo(lx, ly);
-        ctx.lineTo(lx - len, ly + len * 0.1);
+        ctx.lineTo(lx - len, ly + len * 0.05);
         ctx.stroke();
       }
     }
 
-    // ─── UI hint (fades) ───
-    if (state.time < 5) {
-      ctx.globalAlpha = Math.max(0, 1 - state.time / 5);
-      ctx.font = "bold 14px monospace";
+    // UI hint
+    if (state.time < 4) {
+      ctx.globalAlpha = Math.max(0, 1 - state.time / 4);
+      ctx.font = "bold 13px monospace";
       ctx.fillStyle = "#ffffff";
       ctx.textAlign = "center";
-      ctx.fillText("TAP TO SHOOT WEB  |  DOUBLE-TAP TO RELEASE", w / 2, h - 30);
+      ctx.fillText("TAP TO SHOOT WEB  |  DOUBLE-TAP TO RELEASE", w / 2, h - 25);
       ctx.textAlign = "left";
       ctx.globalAlpha = 1;
     }
@@ -1073,29 +1236,27 @@ export default function Home() {
     // Double-tap: release all webs
     if (timeSinceLast < DOUBLE_TAP_MS && state.webs.length > 0) {
       state.webs = [];
-      state.vy -= 100; // small upward kick on release
-      state.vx *= 1.08; // momentum boost
+      state.vy -= 80;
+      state.vx *= 1.1;
       sfx.webRelease();
-      // Particles
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < 6; i++) {
         state.particles.push({
           x: state.px, y: state.py,
-          vx: (Math.random() - 0.5) * 200,
-          vy: -Math.random() * 200,
-          life: 1, size: 2 + Math.random() * 3,
+          vx: (Math.random() - 0.5) * 180,
+          vy: -Math.random() * 180,
+          life: 1, size: 2 + Math.random() * 2.5,
         });
       }
       return;
     }
 
-    // Single tap: shoot web (up to MAX_WEBS)
+    // Single tap: shoot web
     if (state.webs.length >= MAX_WEBS) {
-      // Release oldest, then shoot new
       state.webs.shift();
       sfx.webRelease();
     }
 
-    // Ground jump if on ground
+    // Ground jump
     if (state.onGround) {
       state.vy = JUMP_VY;
       state.onGround = false;
@@ -1106,20 +1267,14 @@ export default function Home() {
       const dx = state.px - grapple.x;
       const dy = state.py - grapple.y;
       const dist = Math.sqrt(dx * dx + dy * dy);
-      state.webs.push({
-        anchor: grapple,
-        ropeLen: dist,
-        age: 0,
-      });
+      state.webs.push({ anchor: grapple, ropeLen: dist, age: 0 });
       sfx.webShoot();
-
-      // Particles at anchor
-      for (let i = 0; i < 5; i++) {
+      for (let i = 0; i < 4; i++) {
         state.particles.push({
           x: grapple.x, y: grapple.y,
-          vx: (Math.random() - 0.5) * 150,
-          vy: (Math.random() - 0.5) * 150,
-          life: 1, size: 2 + Math.random() * 2,
+          vx: (Math.random() - 0.5) * 120,
+          vy: (Math.random() - 0.5) * 120,
+          life: 1, size: 1.5 + Math.random() * 2,
         });
       }
     }
@@ -1128,19 +1283,13 @@ export default function Home() {
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const resize = () => {
-      canvas.width = window.innerWidth;
-      canvas.height = window.innerHeight;
-    };
+    const resize = () => { canvas.width = window.innerWidth; canvas.height = window.innerHeight; };
     resize();
     window.addEventListener("resize", resize);
     init();
     lastTRef.current = 0;
     rafRef.current = requestAnimationFrame(gameLoop);
-    return () => {
-      window.removeEventListener("resize", resize);
-      cancelAnimationFrame(rafRef.current);
-    };
+    return () => { window.removeEventListener("resize", resize); cancelAnimationFrame(rafRef.current); };
   }, [init, gameLoop]);
 
   useEffect(() => {
@@ -1150,24 +1299,16 @@ export default function Home() {
     const onKey = (e: KeyboardEvent) => { if (e.code === "Space") { e.preventDefault(); handleTap(); } };
     canvas.addEventListener("pointerdown", onPointer);
     window.addEventListener("keydown", onKey);
-    return () => {
-      canvas.removeEventListener("pointerdown", onPointer);
-      window.removeEventListener("keydown", onKey);
-    };
+    return () => { canvas.removeEventListener("pointerdown", onPointer); window.removeEventListener("keydown", onKey); };
   }, [handleTap]);
 
   return (
     <canvas
       ref={canvasRef}
       style={{
-        position: "fixed",
-        top: 0,
-        left: 0,
-        width: "100vw",
-        height: "100vh",
-        display: "block",
-        cursor: "crosshair",
-        touchAction: "none",
+        position: "fixed", top: 0, left: 0,
+        width: "100vw", height: "100vh",
+        display: "block", cursor: "crosshair", touchAction: "none",
       }}
     />
   );
