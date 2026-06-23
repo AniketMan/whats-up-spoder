@@ -1,38 +1,43 @@
 # Spider-Man Swing Game - TODO
 
-## Current Pass
+## Current Pass (Latest Feedback)
 
-### Dots/Lines Size & Form
-- [x] Reduce Ben-Day dot radius and spacing globally (slightly smaller)
-- [x] Reduce hatching line spacing globally (slightly tighter)
-- [x] Dots/lines must define 3D FORM: indicate depth, curvature, receding planes
-- [x] Apply form-defining treatment to ALL objects: cars, trees, hydrants, lamps, mailboxes
-- [x] Hatching wraps around curved surfaces (not just flat rectangles)
-- [x] Dots cluster on lit curved surfaces, fade into shadow side
+### Character Physics
+- [x] Character floating above ground when no webs active (feetOffset=30, spawn at groundY-30)
+- [x] Knees bending backward (fixed: bendDir=-1 for legs)
+- [x] Web hand should always be in front (drawn on top via conditional render order)
+- [x] Flipping not happening in freefall (angularVel multiplier 1.5→3.0, drag 0.3→0.15)
+- [x] Body orientation wrong during swing (instant bodyAngle = ropeAngle, no blend)
+- [x] Web line must come from hand position only (IK-solved endpoint)
 
 ### Web Anchor
-- [ ] Anchor stays FIXED at its point - rope only shortens from player side (not both ends)
-- [ ] Web reel-in should pull player UP toward anchor, not move anchor down
+- [x] Anchor stays FIXED at its point - rope only shortens from player side
+- [x] Web reel-in pulls player UP toward anchor
 
 ### Background Buildings
-- [ ] Far/mid layer buildings must be FULLY OPAQUE (not translucent)
-- [ ] Keep chromatic aberration effect
+- [x] Far/mid layer buildings FULLY OPAQUE (not translucent)
+- [x] Keep chromatic aberration effect
 
 ### Building Variety
-- [ ] Add SHORT buildings (1-2 stories): diners, laundromats, corner stores
-- [ ] More height variation overall
-- [ ] Denser building placement (tighter gaps so webs always have targets)
+- [x] Add SHORT buildings (1-2 stories): diners, laundromats, corner stores
+- [x] More height variation overall
+- [x] Denser building placement (tighter gaps)
 
 ### Universal Comic Treatment
-- [ ] Headlights on cars: radial dot halo (like lamp lights)
-- [ ] Neon signs: hatching/glow treatment
-- [ ] ALL objects get dots and/or hatching (not just buildings)
-- [ ] Window panes: some windows should have mullion grids (cross-hatched frames)
-- [ ] Brick texture on some buildings (visible brick pattern)
+- [x] Headlights on cars: radial dot halo (like lamp lights)
+- [x] Neon signs: hatching/glow treatment
+- [x] ALL objects get dots and/or hatching
+- [x] Window panes: some windows have mullion grids
+- [x] Brick texture on some buildings
 
 ### Character / Camera
-- [ ] Character even smaller (reduce scale further)
-- [ ] Punch in camera more (increase ZOOM)
+- [x] Character smaller (scale 0.95)
+- [x] Punch in camera more (ZOOM 1.65)
+
+### Dots/Lines Size & Form
+- [x] Reduce Ben-Day dot radius and spacing globally
+- [x] Reduce hatching line spacing globally
+- [x] Dots/lines define 3D FORM on ALL objects
 
 ## Previously Completed
 - [x] Webs originate from hands
@@ -47,3 +52,11 @@
 - [x] Sanctum Sanctorum accurate
 - [x] Ditko treatment on buildings
 - [x] Rope physics (slack/tension)
+- [x] Parallax building silhouettes
+- [x] Moving traffic with headlights/taillights
+- [x] Chromatic aberration (speed-reactive)
+
+## Remaining / Future
+- [ ] Game title screen with PS3 Spider-Man font
+- [ ] Score/distance counter
+- [ ] Flip-detection trick bonus system

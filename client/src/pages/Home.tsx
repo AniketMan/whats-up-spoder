@@ -470,7 +470,7 @@ export default function Home() {
     const city = generateCity(-200, 3000, { buildings: [], streetProps: [] }, usedMarvel);
 
     stateRef.current = {
-      px: 200, py: canvas.height / ZOOM - GROUND_Y_OFFSET - 60,
+      px: 200, py: canvas.height / ZOOM - GROUND_Y_OFFSET - 30, // on ground (groundY - feetOffset)
       vx: 250, vy: 0,
       webs: [],
       onGround: true,
@@ -614,24 +614,18 @@ export default function Home() {
       state.onGround = false;
       state.swingPhase += dt * 3;
 
-      // While attached to web: NO flipping. Body hangs from rope.
-      // bodyAngle aligns with the rope direction (hanging naturally)
+      // While attached to web: NO flipping. Body hangs from rope INSTANTLY.
+      // Body always points away from anchor (feet down = hanging naturally)
       if (state.webs.length > 0) {
         const web = state.webs[0];
         const dx = state.px - web.anchor.x;
         const dy = state.py - web.anchor.y;
         const dist = Math.sqrt(dx * dx + dy * dy);
         if (dist > 1) {
-          // Target angle: body hangs below anchor (rope direction)
-          // atan2(dy, dx) gives angle from anchor to player
-          // We want body to point "down" relative to rope, so subtract PI/2
-          const ropeAngle = Math.atan2(dy, dx) - Math.PI / 2;
-          // Smoothly blend bodyAngle toward rope hang direction
-          let diff = ropeAngle - state.bodyAngle;
-          // Normalize
-          while (diff > Math.PI) diff -= Math.PI * 2;
-          while (diff < -Math.PI) diff += Math.PI * 2;
-          state.bodyAngle += diff * 6 * dt; // fast blend to hang angle
+          // Body points away from anchor: atan2(player - anchor) - PI/2
+          // This means: when directly below anchor, body is upright (0)
+          // When to the right of anchor, body leans right, etc.
+          state.bodyAngle = Math.atan2(dy, dx) - Math.PI / 2;
         }
         // Kill angular velocity while attached (rope prevents spinning)
         state.angularVel = 0;
@@ -640,21 +634,21 @@ export default function Home() {
       state.px += state.vx * dt;
       state.py += state.vy * dt;
       // In freefall: angular velocity persists (flip momentum carries)
-      // Slight drag so it doesn't spin forever
-      state.angularVel *= (1 - 0.3 * dt);
+      // Very light drag so flips complete
+      state.angularVel *= (1 - 0.15 * dt);
       // Build angular velocity from velocity direction change in freefall
       // When launched from a swing, the momentum creates rotation
       const speed = Math.sqrt(state.vx * state.vx + state.vy * state.vy);
-      if (speed > 300) {
+      if (speed > 200) {
         // Angular impulse proportional to how fast direction is changing
         const currentAngle = Math.atan2(state.vy, state.vx);
         const targetRot = currentAngle - Math.PI / 2; // body perpendicular to velocity
         let diff = targetRot - state.bodyAngle;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        // Only add angular velocity if there's a significant angle difference
-        if (Math.abs(diff) > 0.3) {
-          state.angularVel += diff * 1.5 * dt;
+        // Strong angular impulse for visible flipping
+        if (Math.abs(diff) > 0.2) {
+          state.angularVel += diff * 3.0 * dt;
         }
       }
     }
@@ -673,8 +667,9 @@ export default function Home() {
       state.vx += 250 * dt;
     }
 
-    // Ground collision: character origin is at torso center, feet extend below at current scale
-    const feetOffset = 20; // distance from character origin to feet (smaller at 0.95 scale)
+    // Ground collision: character origin is at torso center, feet extend below
+    // At 0.95 scale: hip(8) + thigh(11) + shin(10) + foot(2.5) ≈ 31.5 * 0.95 ≈ 30
+    const feetOffset = 30;
     if (state.py >= groundY - feetOffset) {
       state.py = groundY - feetOffset;
       if (state.vy > 100) {
@@ -1416,11 +1411,11 @@ export default function Home() {
     //     when target is above (reaching up), elbow goes back
     const rArm = solveIK2Bone(rShoulder, rArmTarget, upperArm, forearm, 1);
     const lArm = solveIK2Bone(lShoulder, lArmTarget, upperArm, forearm, 1);
-    // Legs: knees ALWAYS bend FORWARD (toward front of body = negative Y in local space)
-    //   Both legs use bendDir 1 which pushes knee in positive perpendicular
-    //   Since targets are below hips, perpendicular points forward = correct
-    const rLeg = solveIK2Bone(rHip, rLegTarget, thigh, shin, 1);
-    const lLeg = solveIK2Bone(lHip, lLegTarget, thigh, shin, 1);
+    // Legs: knees ALWAYS bend FORWARD (toward front of body)
+    //   When target is below hip, bendDir=-1 pushes knee in -X direction (forward in local space)
+    //   This ensures knees never bend backward regardless of body rotation
+    const rLeg = solveIK2Bone(rHip, rLegTarget, thigh, shin, -1);
+    const lLeg = solveIK2Bone(lHip, lLegTarget, thigh, shin, -1);
 
     // ─── Rendering ───
 
@@ -1537,26 +1532,38 @@ export default function Home() {
     ctx.beginPath(); ctx.ellipse(0, 0, 6.5, 11, 0, 0, Math.PI * 2); ctx.stroke();
     ctx.restore();
 
-    // ─── Arms (red upper, red lower with glove detail) ───
-    drawLimb(lShoulder, lArm.joint, lArm.end, "#cc0000", "#cc0000", 3.5, 3);
-    drawLimb(rShoulder, rArm.joint, rArm.end, "#cc0000", "#cc0000", 3.5, 3);
+    // ─── Arms (web-holding arm drawn LAST so it's in front) ───
+    const drawArmWithGlove = (shoulder: V2, arm: { joint: V2; end: V2 }) => {
+      drawLimb(shoulder, arm.joint, arm.end, "#cc0000", "#cc0000", 3.5, 3);
+      // Glove
+      ctx.fillStyle = "#cc0000";
+      ctx.beginPath(); ctx.arc(arm.end.x, arm.end.y, 2.5, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "#000"; ctx.lineWidth = 0.7;
+      ctx.beginPath(); ctx.arc(arm.end.x, arm.end.y, 2.5, 0, Math.PI * 2); ctx.stroke();
+      // Web-shooter detail
+      ctx.strokeStyle = "#333"; ctx.lineWidth = 0.5;
+      ctx.beginPath();
+      ctx.moveTo(arm.end.x - 2, arm.end.y); ctx.lineTo(arm.end.x + 2, arm.end.y);
+      ctx.stroke();
+    };
 
-    // Gloves (hands at wrist endpoints)
-    ctx.fillStyle = "#cc0000";
-    ctx.beginPath(); ctx.arc(rArm.end.x, rArm.end.y, 2.5, 0, Math.PI * 2); ctx.fill();
-    ctx.beginPath(); ctx.arc(lArm.end.x, lArm.end.y, 2.5, 0, Math.PI * 2); ctx.fill();
-    // Glove outline
-    ctx.strokeStyle = "#000"; ctx.lineWidth = 0.7;
-    ctx.beginPath(); ctx.arc(rArm.end.x, rArm.end.y, 2.5, 0, Math.PI * 2); ctx.stroke();
-    ctx.beginPath(); ctx.arc(lArm.end.x, lArm.end.y, 2.5, 0, Math.PI * 2); ctx.stroke();
-    // Web-shooter detail (small line on wrist)
-    ctx.strokeStyle = "#333"; ctx.lineWidth = 0.5;
-    ctx.beginPath();
-    ctx.moveTo(rArm.end.x - 2, rArm.end.y); ctx.lineTo(rArm.end.x + 2, rArm.end.y);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(lArm.end.x - 2, lArm.end.y); ctx.lineTo(lArm.end.x + 2, lArm.end.y);
-    ctx.stroke();
+    // Determine which arm is the "web arm" (should be drawn on top/in front)
+    const rHasWeb = webs.some(w => w.hand === "right");
+    const lHasWeb = webs.some(w => w.hand === "left");
+
+    if (rHasWeb && !lHasWeb) {
+      // Right arm is web arm: draw left (back) first, then right (front)
+      drawArmWithGlove(lShoulder, lArm);
+      drawArmWithGlove(rShoulder, rArm);
+    } else if (lHasWeb && !rHasWeb) {
+      // Left arm is web arm: draw right (back) first, then left (front)
+      drawArmWithGlove(rShoulder, rArm);
+      drawArmWithGlove(lShoulder, lArm);
+    } else {
+      // Both or neither: default order
+      drawArmWithGlove(lShoulder, lArm);
+      drawArmWithGlove(rShoulder, rArm);
+    }
 
     // ─── Head (detailed mask) ───
     ctx.save();
@@ -1914,22 +1921,25 @@ export default function Home() {
       const playerScreenX = state.px - state.camX;
       const playerScreenY = state.py - state.camY;
 
-      // Compute hand position: arm extends toward anchor from shoulder
-      // We need to replicate the arm direction calculation from drawSpidey
+      // Compute hand position using the SAME math as drawSpidey's IK
       const bodyRot = state.bodyAngle;
-      const armReach = 9 + 8; // upperArm + forearm
+      const upperArm = 9, forearm = 8;
+      const armReach = upperArm + forearm;
       const s = 0.95; // character scale
-      const dir = Math.atan2(web.anchor.y - state.py, web.anchor.x - state.px);
-      // Shoulder offset in world space (rotated by bodyAngle)
+      // Shoulder in local space
       const shoulderLocalX = web.hand === "right" ? 5 : -5;
       const shoulderLocalY = -7;
+      // Rotate shoulder by bodyAngle and scale
       const cosR = Math.cos(bodyRot);
       const sinR = Math.sin(bodyRot);
       const shoulderWorldX = playerScreenX + (shoulderLocalX * cosR - shoulderLocalY * sinR) * s;
       const shoulderWorldY = playerScreenY + (shoulderLocalX * sinR + shoulderLocalY * cosR) * s;
-      // Hand is at max arm reach from shoulder in direction of anchor
-      const handX = shoulderWorldX + Math.cos(dir) * armReach * s;
-      const handY = shoulderWorldY + Math.sin(dir) * armReach * s;
+      // IK target: direction from player center to anchor, in local space
+      const dir = Math.atan2(web.anchor.y - state.py, web.anchor.x - state.px);
+      // The IK solver clamps to 0.98 of max reach, so hand is at that distance from shoulder
+      const handDist = armReach * 0.98 * s;
+      const handX = shoulderWorldX + Math.cos(dir) * handDist;
+      const handY = shoulderWorldY + Math.sin(dir) * handDist;
 
       // Slight curve from HAND to anchor (minimal sag - taut rope)
       const midX = (handX + ax) / 2;
