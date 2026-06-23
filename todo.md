@@ -56,6 +56,11 @@
 - [x] Moving traffic with headlights/taillights
 - [x] Chromatic aberration (speed-reactive)
 
+## Current Issues
+- [ ] Flip on release: body straightens instead of flipping. Need to SEED angularVel from swing's angular momentum at moment of release
+- [ ] Web line still not matching rendered hand position exactly (math mismatch between web render and drawSpidey)
+- [ ] Legs always bent in same way -- need real pendulum pumping: extend forward (L-shape) on downswing, tuck (knees to chest) on upswing, phase-locked to swing position
+
 ## Remaining / Future
 - [ ] Game title screen with PS3 Spider-Man font
 - [ ] Score/distance counter

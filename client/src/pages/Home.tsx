@@ -120,6 +120,7 @@ interface GameState {
   swingPhase: number;
   bodyAngle: number;    // Current body rotation angle (persists, allows full 360 flips)
   angularVel: number;   // Angular velocity (rad/s) - builds during swing, carries into freefall
+  handWorldPositions: { right: V2; left: V2 }; // Actual rendered hand positions in screen space
   usedMarvelNames: Set<string>;
 }
 
@@ -486,6 +487,7 @@ export default function Home() {
       swingPhase: 0,
       bodyAngle: 0,
       angularVel: 0,
+      handWorldPositions: { right: { x: 0, y: 0 }, left: { x: 0, y: 0 } },
       usedMarvelNames: usedMarvel,
     };
   }, []);
@@ -605,10 +607,8 @@ export default function Home() {
         }
         // else: rope has slack, no constraint applied (character falls freely)
 
-        // Gentle reel-in (only when taut, simulates Spidey pulling himself up)
-        if (dist >= web.ropeLen * 0.95 && web.ropeLen > ROPE_MIN + 30) {
-          web.ropeLen -= 25 * dt;
-        }
+        // No reel-in: rope length stays fixed once set.
+        // The swing arc is purely determined by initial rope length + gravity (natural pendulum).
       }
 
       state.onGround = false;
@@ -1345,12 +1345,39 @@ export default function Home() {
         lArmTarget = { x: -6, y: -4 + Math.sin(swingPhase * 0.6) * 3 };
       }
 
-      // Legs: PUMP forward/backward during swing (creates pendulum motion)
-      // Like a kid on a swing - legs go forward at bottom, back at top
-      const sp = swingPhase;
-      const pumpAmplitude = 8; // how far legs pump
-      rLegTarget = { x: 2 + Math.sin(sp) * pumpAmplitude, y: 16 + Math.cos(sp) * 3 };
-      lLegTarget = { x: -2 + Math.sin(sp + 0.5) * pumpAmplitude, y: 16 + Math.cos(sp + 0.5) * 3 };
+      // Legs: REAL pendulum pumping, phase-locked to swing position
+      // Determine swing phase from position relative to anchor:
+      //   - Downswing (moving away from anchor horizontally): EXTEND legs forward (L-shape)
+      //   - Upswing (moving toward anchor): TUCK knees to chest
+      const primaryWeb = webs[0];
+      const toAnchorX = primaryWeb.anchor.x - px;
+      const toAnchorY = primaryWeb.anchor.y - py;
+      // Swing phase: dot product of velocity with tangent direction
+      // Tangent is perpendicular to rope: (-ny, nx) where n = normalized rope
+      const ropeDist = Math.sqrt(toAnchorX * toAnchorX + toAnchorY * toAnchorY);
+      const ropeNx = toAnchorX / (ropeDist || 1);
+      const ropeNy = toAnchorY / (ropeDist || 1);
+      // Tangential velocity (positive = swinging forward/right)
+      const tangVel = vx * (-ropeNy) + vy * ropeNx;
+      // Normalize to -1..1 range for smooth blending
+      const pumpPhase = Math.tanh(tangVel / 300); // -1 = swinging back, +1 = swinging forward
+
+      if (pumpPhase > 0.1) {
+        // DOWNSWING / swinging forward: extend legs forward (L-shape with body)
+        // Legs go straight out in front, making the body + legs form an L
+        const extend = pumpPhase; // 0..1
+        rLegTarget = { x: 2 + extend * 12, y: 12 + (1 - extend) * 8 };
+        lLegTarget = { x: -2 + extend * 12, y: 12 + (1 - extend) * 8 };
+      } else if (pumpPhase < -0.1) {
+        // UPSWING / swinging back: tuck knees to chest
+        const tuck = -pumpPhase; // 0..1
+        rLegTarget = { x: 2 - tuck * 4, y: 8 + (1 - tuck) * 12 };
+        lLegTarget = { x: -2 - tuck * 4, y: 8 + (1 - tuck) * 12 };
+      } else {
+        // Neutral (at bottom of arc): legs hang naturally
+        rLegTarget = { x: 2, y: 20 };
+        lLegTarget = { x: -2, y: 20 };
+      }
     } else {
       // FREEFALL: Arms UP and OUT (reaching to shoot), legs straight/together
       // This is the "falling through air" pose - NOT tucked, NOT sitting
@@ -1416,6 +1443,26 @@ export default function Home() {
     //   This ensures knees never bend backward regardless of body rotation
     const rLeg = solveIK2Bone(rHip, rLegTarget, thigh, shin, -1);
     const lLeg = solveIK2Bone(lHip, lLegTarget, thigh, shin, -1);
+
+    // Store hand world positions for web line rendering
+    // IK endpoints are in local space (after translate + rotate + scale)
+    // Convert back to screen space: worldPos = playerScreen + rotate(localPos * scale, bodyRot)
+    const playerScreenX = px - state.camX;
+    const playerScreenY = py - state.camY;
+    const cosB = Math.cos(bodyRot);
+    const sinB = Math.sin(bodyRot);
+    const rHandLocal = rArm.end;
+    const lHandLocal = lArm.end;
+    state.handWorldPositions = {
+      right: {
+        x: playerScreenX + (rHandLocal.x * s * cosB - rHandLocal.y * s * sinB),
+        y: playerScreenY + (rHandLocal.x * s * sinB + rHandLocal.y * s * cosB),
+      },
+      left: {
+        x: playerScreenX + (lHandLocal.x * s * cosB - lHandLocal.y * s * sinB),
+        y: playerScreenY + (lHandLocal.x * s * sinB + lHandLocal.y * s * cosB),
+      },
+    };
 
     // ─── Rendering ───
 
@@ -1918,28 +1965,12 @@ export default function Home() {
       const web = state.webs[i];
       const ax = web.anchor.x - state.camX;
       const ay = web.anchor.y - state.camY;
-      const playerScreenX = state.px - state.camX;
-      const playerScreenY = state.py - state.camY;
 
-      // Compute hand position using the SAME math as drawSpidey's IK
-      const bodyRot = state.bodyAngle;
-      const upperArm = 9, forearm = 8;
-      const armReach = upperArm + forearm;
-      const s = 0.95; // character scale
-      // Shoulder in local space
-      const shoulderLocalX = web.hand === "right" ? 5 : -5;
-      const shoulderLocalY = -7;
-      // Rotate shoulder by bodyAngle and scale
-      const cosR = Math.cos(bodyRot);
-      const sinR = Math.sin(bodyRot);
-      const shoulderWorldX = playerScreenX + (shoulderLocalX * cosR - shoulderLocalY * sinR) * s;
-      const shoulderWorldY = playerScreenY + (shoulderLocalX * sinR + shoulderLocalY * cosR) * s;
-      // IK target: direction from player center to anchor, in local space
-      const dir = Math.atan2(web.anchor.y - state.py, web.anchor.x - state.px);
-      // The IK solver clamps to 0.98 of max reach, so hand is at that distance from shoulder
-      const handDist = armReach * 0.98 * s;
-      const handX = shoulderWorldX + Math.cos(dir) * handDist;
-      const handY = shoulderWorldY + Math.sin(dir) * handDist;
+      // Use the EXACT hand position computed by drawSpidey's IK solver
+      // This guarantees the web line starts exactly where the rendered hand is
+      const handPos = web.hand === "right" ? state.handWorldPositions.right : state.handWorldPositions.left;
+      const handX = handPos.x;
+      const handY = handPos.y;
 
       // Slight curve from HAND to anchor (minimal sag - taut rope)
       const midX = (handX + ax) / 2;
@@ -2049,6 +2080,22 @@ export default function Home() {
 
     // Double-tap: release all webs
     if (timeSinceLast < DOUBLE_TAP_MS && state.webs.length > 0) {
+      // SEED angular velocity from swing momentum before releasing
+      // The faster you're swinging, the more spin you get on release
+      const web = state.webs[0];
+      const dx = state.px - web.anchor.x;
+      const dy = state.py - web.anchor.y;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist > 1) {
+        // Tangential velocity = cross product of (rope direction) x (velocity)
+        const nx = dx / dist;
+        const ny = dy / dist;
+        // Cross product in 2D: vx*ny - vy*nx gives tangential speed (signed)
+        const tangentialSpeed = state.vx * ny - state.vy * nx;
+        // Convert to angular velocity: omega = v_tangential / radius
+        // Scale it up for visible flipping
+        state.angularVel = (tangentialSpeed / dist) * 2.5;
+      }
       state.webs = [];
       state.vy -= 80;
       state.vx *= 1.1;
@@ -2064,8 +2111,19 @@ export default function Home() {
       return;
     }
 
-    // Single tap: shoot web
+    // Single tap: shoot web (release oldest web if at max)
     if (state.webs.length >= MAX_WEBS) {
+      // Seed angular velocity from the released web's swing momentum
+      const oldWeb = state.webs[0];
+      const dx = state.px - oldWeb.anchor.x;
+      const dy = state.py - oldWeb.anchor.y;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist > 1) {
+        const nx = dx / dist;
+        const ny = dy / dist;
+        const tangentialSpeed = state.vx * ny - state.vy * nx;
+        state.angularVel += (tangentialSpeed / dist) * 1.5;
+      }
       state.webs.shift();
       sfx.webRelease();
     }
