@@ -1,573 +1,848 @@
 import { useEffect, useRef, useCallback } from "react";
 
 /**
- * Spider-Man Free-Roam Swing Experience
+ * Spider-Man Free-Roam Swing Experience v3
  * 
- * Art Direction: Steve Ditko angular energy + MCU cinematic polish
- * - Heavy ink outlines, angular architecture, dramatic perspective
- * - Rich color grading, glow effects, depth layers, smooth motion
- * - Spider-Verse DNA: comic roots, cinematic execution
- * 
- * Gameplay: Sandbox — no death, no score, pure swing joy
- * Input: Single tap to attach/release (alternating)
- * Physics: Constraint-based pendulum with momentum preservation
- * 
- * Queued for end: Cool name + PS3 Spider-Man font
+ * Art: Spider-Verse style (hatching shadows, dot highlights, chromatic aberration BG)
+ * Character: Ditko-accurate Spider-Man, procedural animation, web from wrists
+ * Physics: Dual web system, pendulum swing, constant forward momentum
+ * World: Dense street-level city, procedural signs/details, no floating grapple points
+ * Input: Tap = shoot web (up to 2), Double-tap = release all
+ * No death - floor bounce, always moving forward
  */
 
-// ─── Audio Engine ────────────────────────────────────────────────────────────
+// ─── Audio ───────────────────────────────────────────────────────────────────
 
-class AudioEngine {
+class Audio {
   private ctx: AudioContext | null = null;
-
   private getCtx(): AudioContext {
-    if (!this.ctx) {
-      this.ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
-    }
+    if (!this.ctx) this.ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
     if (this.ctx.state === "suspended") this.ctx.resume();
     return this.ctx;
   }
-
   webShoot() {
-    const ctx = this.getCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(200, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(2000, ctx.currentTime + 0.06);
-    osc.frequency.exponentialRampToValueAtTime(800, ctx.currentTime + 0.1);
-    gain.gain.setValueAtTime(0.12, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.12);
-    osc.start(ctx.currentTime);
-    osc.stop(ctx.currentTime + 0.12);
+    const c = this.getCtx();
+    const o = c.createOscillator();
+    const g = c.createGain();
+    o.connect(g); g.connect(c.destination);
+    o.type = "sine";
+    o.frequency.setValueAtTime(300, c.currentTime);
+    o.frequency.exponentialRampToValueAtTime(1800, c.currentTime + 0.05);
+    o.frequency.exponentialRampToValueAtTime(900, c.currentTime + 0.08);
+    g.gain.setValueAtTime(0.1, c.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + 0.1);
+    o.start(c.currentTime); o.stop(c.currentTime + 0.1);
   }
-
   webRelease() {
-    const ctx = this.getCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.type = "triangle";
-    osc.frequency.setValueAtTime(1200, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(400, ctx.currentTime + 0.08);
-    gain.gain.setValueAtTime(0.08, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.1);
-    osc.start(ctx.currentTime);
-    osc.stop(ctx.currentTime + 0.1);
+    const c = this.getCtx();
+    const o = c.createOscillator();
+    const g = c.createGain();
+    o.connect(g); g.connect(c.destination);
+    o.type = "triangle";
+    o.frequency.setValueAtTime(1000, c.currentTime);
+    o.frequency.exponentialRampToValueAtTime(300, c.currentTime + 0.06);
+    g.gain.setValueAtTime(0.07, c.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + 0.08);
+    o.start(c.currentTime); o.stop(c.currentTime + 0.08);
   }
-
   whoosh(speed: number) {
-    const ctx = this.getCtx();
-    const bufferSize = Math.floor(ctx.sampleRate * 0.04);
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = (Math.random() * 2 - 1);
-    }
-    const noise = ctx.createBufferSource();
-    noise.buffer = buffer;
-    const filter = ctx.createBiquadFilter();
-    filter.type = "bandpass";
-    filter.frequency.value = 800 + speed;
-    filter.Q.value = 2;
-    const gain = ctx.createGain();
-    noise.connect(filter);
-    filter.connect(gain);
-    gain.connect(ctx.destination);
-    gain.gain.setValueAtTime(Math.min(speed / 3000, 0.06), ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.04);
-    noise.start(ctx.currentTime);
-    noise.stop(ctx.currentTime + 0.04);
+    const c = this.getCtx();
+    const len = Math.floor(c.sampleRate * 0.03);
+    const buf = c.createBuffer(1, len, c.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1);
+    const src = c.createBufferSource(); src.buffer = buf;
+    const f = c.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = 600 + speed; f.Q.value = 1.5;
+    const g = c.createGain();
+    src.connect(f); f.connect(g); g.connect(c.destination);
+    g.gain.setValueAtTime(Math.min(speed / 4000, 0.04), c.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, c.currentTime + 0.03);
+    src.start(c.currentTime); src.stop(c.currentTime + 0.03);
   }
 }
-
-const audio = new AudioEngine();
-
-// ─── Constants ───────────────────────────────────────────────────────────────
-
-const GRAVITY = 1400;
-const ROPE_MAX = 350;
-const ROPE_MIN = 100;
-
-const COLORS = {
-  sky1: "#0d1b3e",
-  sky2: "#1a0a2e",
-  sky3: "#2d1b69",
-  building: "#0a0a1a",
-  buildingMid: "#12122a",
-  buildingFar: "#1a1a3a",
-  outline: "#ffffff",
-  outlineGlow: "rgba(255, 255, 255, 0.3)",
-  web: "#ffffff",
-  webGlow: "rgba(180, 220, 255, 0.6)",
-  windowWarm: "#ffaa33",
-  windowCool: "#66ccff",
-  windowPink: "#ff66aa",
-  spidey: "#cc0000",
-  spideyDark: "#8b0000",
-  spideyBlue: "#1a3a8a",
-  spideyBlueDark: "#0a1a4a",
-  grappleNode: "#66ccff",
-  grappleGlow: "rgba(102, 204, 255, 0.4)",
-  trail: "rgba(200, 230, 255, 0.3)",
-  halftone: "rgba(255, 255, 255, 0.03)",
-  lensFlare: "rgba(255, 200, 100, 0.15)",
-};
+const sfx = new Audio();
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-interface Vec2 { x: number; y: number; }
+interface V2 { x: number; y: number; }
+
+interface WebLine {
+  anchor: V2;
+  ropeLen: number;
+  age: number;
+}
 
 interface Building {
   x: number;
-  width: number;
-  height: number;
-  layer: number; // 0=far, 1=mid, 2=near
-  style: number; // 0-3 different architectural styles
-  windows: { rx: number; ry: number; color: number }[];
-  hasWaterTower: boolean;
-  hasAntenna: boolean;
+  w: number;
+  h: number;
+  floors: number;
+  style: number; // 0-4 architectural variety
+  color: string;
+  hasFireEscape: boolean;
+  hasAC: boolean;
+  signText: string;
+  signColor: string;
+  hasBillboard: boolean;
+  billboardColor: string;
 }
 
-interface GrapplePoint {
+interface StreetProp {
   x: number;
-  y: number;
-  onBuilding: boolean;
-}
-
-interface TrailPoint {
-  x: number;
-  y: number;
-  alpha: number;
+  type: "lamp" | "hydrant" | "trash" | "car" | "sign";
+  color: string;
 }
 
 interface Particle {
   x: number; y: number;
   vx: number; vy: number;
   life: number;
-  color: string;
   size: number;
 }
 
-interface GameState {
-  player: Vec2;
-  velocity: Vec2;
-  swinging: boolean;
-  anchor: Vec2 | null;
-  ropeLen: number;
-  trail: TrailPoint[];
-  particles: Particle[];
-  cameraX: number;
-  cameraY: number;
+interface State {
+  px: number; py: number;
+  vx: number; vy: number;
+  webs: WebLine[];
+  onGround: boolean;
   buildings: Building[];
-  grapplePoints: GrapplePoint[];
-  tapState: "ready" | "attached"; // alternating tap model
-  worldGenX: number;
+  streetProps: StreetProp[];
+  particles: Particle[];
+  camX: number;
+  camY: number;
   time: number;
+  genX: number;
+  lastTap: number;
+  // Procedural animation
+  walkPhase: number;
+  swingPhase: number;
+  armReachL: V2;
+  armReachR: V2;
 }
 
-// ─── Helpers ─────────────────────────────────────────────────────────────────
+// ─── Constants ───────────────────────────────────────────────────────────────
 
-function vecLen(v: Vec2): number {
-  return Math.sqrt(v.x * v.x + v.y * v.y);
-}
+const GRAVITY = 1600;
+const MIN_VX = 200;
+const GROUND_Y_OFFSET = 80; // distance from bottom of canvas
+const MAX_WEBS = 2;
+const ROPE_MAX = 400;
+const ROPE_MIN = 60;
+const JUMP_VY = -500;
+const DOUBLE_TAP_MS = 250;
 
-function seeded(seed: number): () => number {
+const SIGNS = [
+  "DAILY BUGLE", "JOE'S PIZZA", "OSCORP", "PARKER PHOTO",
+  "QUEENS DELI", "FISK TOWER", "STARK IND", "BODEGA CAT",
+  "MIDTOWN HIGH", "ESU LABS", "NELSON & MURDOCK", "ALIAS INV",
+  "RAVENCROFT", "FEAST", "F4 PLAZA", "SANCTUM",
+];
+
+const BILLBOARD_TEXTS = [
+  "VISIT CONEY ISLAND", "ROXXON ENERGY", "DAMAGE CONTROL",
+  "TRASK INDUSTRIES", "RAND CORP", "ALCHEMAX",
+];
+
+const CAR_COLORS = ["#cc3333", "#3366cc", "#33aa33", "#ffcc00", "#666666", "#ffffff", "#222222"];
+
+// ─── Seeded Random ───────────────────────────────────────────────────────────
+
+function sr(seed: number): () => number {
   let s = seed | 0;
-  return () => {
-    s = (s * 1664525 + 1013904223) | 0;
-    return (s >>> 0) / 4294967296;
-  };
+  return () => { s = (s * 1664525 + 1013904223) | 0; return (s >>> 0) / 4294967296; };
+}
+
+// ─── City Generation ─────────────────────────────────────────────────────────
+
+function generateCity(startX: number, endX: number, existing: { buildings: Building[]; streetProps: StreetProp[] }) {
+  const r = sr(Math.floor(startX / 37));
+  const buildings = [...existing.buildings];
+  const streetProps = [...existing.streetProps];
+
+  const buildingColors = ["#1a1a2e", "#16213e", "#0f3460", "#1a0a2e", "#2d1b4e", "#1e1e3f", "#0a1628"];
+  let x = startX;
+
+  while (x < endX) {
+    const w = 80 + r() * 120;
+    const h = 200 + r() * 450;
+    const floors = Math.floor(h / 40);
+    const style = Math.floor(r() * 5);
+    const color = buildingColors[Math.floor(r() * buildingColors.length)];
+    const signIdx = Math.floor(r() * SIGNS.length);
+    const signColors = ["#ff3333", "#33ff66", "#ffcc00", "#ff66cc", "#66ccff"];
+
+    buildings.push({
+      x, w, h, floors, style, color,
+      hasFireEscape: r() < 0.4,
+      hasAC: r() < 0.5,
+      signText: SIGNS[signIdx],
+      signColor: signColors[Math.floor(r() * signColors.length)],
+      hasBillboard: r() < 0.15 && h > 350,
+      billboardColor: `hsl(${Math.floor(r() * 360)}, 70%, 50%)`,
+    });
+
+    // Street props in the gap
+    const gap = 30 + r() * 50;
+    if (r() < 0.7) {
+      streetProps.push({ x: x + w + gap * 0.3, type: "lamp", color: "#ffdd88" });
+    }
+    if (r() < 0.3) {
+      streetProps.push({ x: x + w + gap * 0.6, type: "hydrant", color: "#cc2222" });
+    }
+    if (r() < 0.25) {
+      streetProps.push({ x: x + w + gap * 0.5, type: "trash", color: "#447744" });
+    }
+    if (r() < 0.4) {
+      streetProps.push({ x: x + w * 0.5, type: "car", color: CAR_COLORS[Math.floor(r() * CAR_COLORS.length)] });
+    }
+    if (r() < 0.2) {
+      streetProps.push({ x: x + w + gap * 0.4, type: "sign", color: "#ffcc00" });
+    }
+
+    x += w + gap;
+  }
+
+  return { buildings, streetProps };
 }
 
 // ─── Component ───────────────────────────────────────────────────────────────
 
 export default function Home() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const stateRef = useRef<GameState | null>(null);
+  const stateRef = useRef<State | null>(null);
   const rafRef = useRef<number>(0);
   const lastTRef = useRef<number>(0);
 
-  const generateCity = useCallback((startX: number, endX: number, existing: { buildings: Building[]; grapplePoints: GrapplePoint[] }) => {
-    const rand = seeded(Math.floor(startX / 50));
-    const buildings = [...existing.buildings];
-    const grapplePoints = [...existing.grapplePoints];
-    let x = startX;
-
-    while (x < endX) {
-      const layer = rand() < 0.3 ? 0 : rand() < 0.6 ? 1 : 2;
-      const baseWidth = layer === 0 ? 60 + rand() * 40 : layer === 1 ? 80 + rand() * 60 : 100 + rand() * 80;
-      const baseHeight = layer === 0 ? 150 + rand() * 100 : layer === 1 ? 250 + rand() * 200 : 350 + rand() * 300;
-      const style = Math.floor(rand() * 4);
-      const windowCount = Math.floor((baseWidth * baseHeight) / 2000);
-      const windows: { rx: number; ry: number; color: number }[] = [];
-      for (let i = 0; i < windowCount; i++) {
-        windows.push({
-          rx: 0.05 + rand() * 0.9,
-          ry: 0.05 + rand() * 0.9,
-          color: rand() < 0.5 ? 0 : rand() < 0.7 ? 1 : 2,
-        });
-      }
-
-      const building: Building = {
-        x,
-        width: baseWidth,
-        height: baseHeight,
-        layer,
-        style,
-        windows,
-        hasWaterTower: layer === 2 && rand() < 0.3,
-        hasAntenna: layer >= 1 && rand() < 0.2,
-      };
-      buildings.push(building);
-
-      // Add grapple points on building edges and rooftops
-      if (layer >= 1) {
-        // Rooftop corners
-        grapplePoints.push({ x: x + 10, y: baseHeight - 10, onBuilding: true });
-        grapplePoints.push({ x: x + baseWidth - 10, y: baseHeight - 10, onBuilding: true });
-        // Mid-height ledge
-        if (baseHeight > 300) {
-          grapplePoints.push({ x: x + baseWidth / 2, y: baseHeight * 0.6, onBuilding: true });
-        }
-      }
-      if (layer === 2) {
-        // Extra points for tall buildings
-        grapplePoints.push({ x: x + baseWidth / 2, y: baseHeight + 20, onBuilding: true });
-      }
-
-      const gap = 20 + rand() * 40;
-      x += baseWidth + gap;
-    }
-
-    // Add floating grapple points between buildings (sky anchors)
-    for (let gx = startX; gx < endX; gx += 120 + Math.random() * 80) {
-      const gy = 400 + Math.random() * 300;
-      grapplePoints.push({ x: gx, y: gy, onBuilding: false });
-    }
-
-    return { buildings, grapplePoints };
-  }, []);
-
-  const initState = useCallback(() => {
+  const init = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const city = generateCity(-500, 3000, { buildings: [], grapplePoints: [] });
+    const city = generateCity(-200, 3000, { buildings: [], streetProps: [] });
 
-    const state: GameState = {
-      player: { x: 300, y: canvas.height * 0.4 },
-      velocity: { x: 300, y: 0 },
-      swinging: false,
-      anchor: null,
-      ropeLen: 0,
-      trail: [],
-      particles: [],
-      cameraX: 0,
-      cameraY: 0,
+    stateRef.current = {
+      px: 200, py: canvas.height - GROUND_Y_OFFSET - 60,
+      vx: 300, vy: 0,
+      webs: [],
+      onGround: true,
       buildings: city.buildings,
-      grapplePoints: city.grapplePoints,
-      tapState: "ready",
-      worldGenX: 3000,
+      streetProps: city.streetProps,
+      particles: [],
+      camX: 0, camY: 0,
       time: 0,
+      genX: 3000,
+      lastTap: 0,
+      walkPhase: 0,
+      swingPhase: 0,
+      armReachL: { x: 0, y: 0 },
+      armReachR: { x: 0, y: 0 },
     };
+  }, []);
 
-    // Auto-attach to first available point so player starts swinging
-    const firstPoint = city.grapplePoints.find(p => p.x > 250 && p.y > state.player.y);
-    if (firstPoint) {
-      state.swinging = true;
-      state.anchor = { x: firstPoint.x, y: canvas.height - firstPoint.y };
-      const dx = state.player.x - state.anchor.x;
-      const dy = state.player.y - state.anchor.y;
-      state.ropeLen = Math.sqrt(dx * dx + dy * dy);
-      state.tapState = "attached";
-    }
-
-    stateRef.current = state;
-  }, [generateCity]);
-
-  const findBestGrapple = useCallback((state: GameState, canvas: HTMLCanvasElement): GrapplePoint | null => {
-    let best: GrapplePoint | null = null;
+  const findGrapple = useCallback((state: State, canvas: HTMLCanvasElement): V2 | null => {
+    const groundY = canvas.height - GROUND_Y_OFFSET;
+    let best: V2 | null = null;
     let bestScore = -Infinity;
 
-    const groundY = canvas.height;
+    for (const b of state.buildings) {
+      const screenBx = b.x - state.camX;
+      if (screenBx + b.w < -100 || screenBx > canvas.width + 200) continue;
 
-    for (const gp of state.grapplePoints) {
-      const worldY = groundY - gp.y;
-      // Must be above player
-      if (worldY >= state.player.y) continue;
+      // Rooftop edges
+      const roofY = groundY - b.h;
+      const points: V2[] = [
+        { x: b.x + 5, y: roofY },
+        { x: b.x + b.w - 5, y: roofY },
+        { x: b.x + b.w / 2, y: roofY },
+      ];
 
-      const dx = gp.x - state.player.x;
-      const dy = worldY - state.player.y;
-      const dist = Math.sqrt(dx * dx + dy * dy);
+      // Ledges at various heights
+      if (b.h > 250) {
+        points.push({ x: b.x + b.w - 3, y: roofY + b.h * 0.3 });
+        points.push({ x: b.x + 3, y: roofY + b.h * 0.4 });
+      }
+      if (b.h > 400) {
+        points.push({ x: b.x + b.w / 2, y: roofY + b.h * 0.2 });
+      }
 
-      // Must be within rope range
-      if (dist > ROPE_MAX || dist < ROPE_MIN) continue;
+      // Fire escape points
+      if (b.hasFireEscape) {
+        for (let fy = 0.2; fy < 0.8; fy += 0.2) {
+          points.push({ x: b.x + (b.style % 2 === 0 ? 8 : b.w - 8), y: roofY + b.h * fy });
+        }
+      }
 
-      // Prefer points ahead and above
-      const aheadBonus = dx > 0 ? 50 : 0;
-      const distPenalty = dist * 0.5;
-      const aboveBonus = Math.abs(dy) * 0.3;
-      const score = aheadBonus + aboveBonus - distPenalty;
+      for (const p of points) {
+        if (p.y >= state.py) continue; // must be above player
+        const dx = p.x - state.px;
+        const dy = p.y - state.py;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        if (dist > ROPE_MAX || dist < ROPE_MIN) continue;
 
-      if (score > bestScore) {
-        bestScore = score;
-        best = gp;
+        // Score: prefer ahead, above, and not too far
+        const ahead = dx > 0 ? 80 : -20;
+        const above = -dy * 0.4;
+        const close = -dist * 0.3;
+        const score = ahead + above + close;
+
+        if (score > bestScore) {
+          bestScore = score;
+          best = p;
+        }
       }
     }
 
-    return best;
-  }, []);
-
-  const spawnWebParticles = useCallback((state: GameState, x: number, y: number) => {
-    for (let i = 0; i < 6; i++) {
-      const angle = Math.random() * Math.PI * 2;
-      const spd = 80 + Math.random() * 150;
-      state.particles.push({
-        x, y,
-        vx: Math.cos(angle) * spd,
-        vy: Math.sin(angle) * spd,
-        life: 1,
-        color: COLORS.webGlow,
-        size: 2 + Math.random() * 3,
-      });
+    // If nothing found on buildings, create an off-screen anchor above and ahead
+    if (!best) {
+      best = {
+        x: state.px + 200 + Math.random() * 100,
+        y: state.py - 200 - Math.random() * 150,
+      };
     }
+
+    return best;
   }, []);
 
   const update = useCallback((dt: number) => {
     const state = stateRef.current;
     const canvas = canvasRef.current;
     if (!state || !canvas) return;
-
     dt = Math.min(dt, 0.033);
     state.time += dt;
 
-    const groundY = canvas.height;
+    const groundY = canvas.height - GROUND_Y_OFFSET;
 
     // Gravity
-    state.velocity.y += GRAVITY * dt;
+    if (!state.onGround) {
+      state.vy += GRAVITY * dt;
+    }
 
-    if (state.swinging && state.anchor) {
-      // Integrate position
-      let nx = state.player.x + state.velocity.x * dt;
-      let ny = state.player.y + state.velocity.y * dt;
+    // Web constraints (dual web pendulum)
+    if (state.webs.length > 0) {
+      let nx = state.px + state.vx * dt;
+      let ny = state.py + state.vy * dt;
 
-      // Rope constraint
-      const dx = nx - state.anchor.x;
-      const dy = ny - state.anchor.y;
-      const dist = Math.sqrt(dx * dx + dy * dy);
+      for (const web of state.webs) {
+        web.age += dt;
+        const dx = nx - web.anchor.x;
+        const dy = ny - web.anchor.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
 
-      if (dist > state.ropeLen) {
-        const ratio = state.ropeLen / dist;
-        nx = state.anchor.x + dx * ratio;
-        ny = state.anchor.y + dy * ratio;
+        if (dist > web.ropeLen) {
+          const ratio = web.ropeLen / dist;
+          nx = web.anchor.x + dx * ratio;
+          ny = web.anchor.y + dy * ratio;
+        }
 
-        // Tangent velocity (preserve momentum along arc)
-        state.velocity.x = (nx - state.player.x) / dt;
-        state.velocity.y = (ny - state.player.y) / dt;
+        // Slight rope shortening (reel in)
+        if (web.ropeLen > ROPE_MIN + 30) {
+          web.ropeLen -= 20 * dt;
+        }
       }
 
-      state.player.x = nx;
-      state.player.y = ny;
+      state.vx = (nx - state.px) / dt;
+      state.vy = (ny - state.py) / dt;
+      state.px = nx;
+      state.py = ny;
+      state.onGround = false;
+      state.swingPhase += dt * 3;
+    } else {
+      state.px += state.vx * dt;
+      state.py += state.vy * dt;
+    }
 
-      // Rope shortening for dynamic feel (reel in slightly)
-      if (state.ropeLen > ROPE_MIN + 50) {
-        state.ropeLen -= 30 * dt;
+    // Constant forward momentum
+    if (state.vx < MIN_VX) {
+      state.vx += 300 * dt;
+    }
+
+    // Ground collision (bounce, no death)
+    if (state.py >= groundY - 30) {
+      state.py = groundY - 30;
+      state.vy = 0;
+      state.onGround = true;
+      state.vx *= 0.98; // slight friction
+      state.walkPhase += state.vx * dt * 0.01;
+
+      // Release webs on ground
+      if (state.webs.length > 0) {
+        state.webs = [];
       }
     } else {
-      // Free flight
-      state.player.x += state.velocity.x * dt;
-      state.player.y += state.velocity.y * dt;
+      state.onGround = false;
     }
 
-    // Floor bounce (no death — just bounce back up)
-    if (state.player.y > groundY - 40) {
-      state.player.y = groundY - 40;
-      state.velocity.y = -Math.abs(state.velocity.y) * 0.6;
-      state.velocity.x *= 0.9;
-      // Auto-detach on ground hit
-      if (state.swinging) {
-        state.swinging = false;
-        state.anchor = null;
-        state.tapState = "ready";
-      }
+    // Ceiling
+    if (state.py < 20) {
+      state.py = 20;
+      state.vy = Math.abs(state.vy) * 0.2;
     }
 
-    // Ceiling soft limit
-    if (state.player.y < 30) {
-      state.player.y = 30;
-      state.velocity.y = Math.abs(state.velocity.y) * 0.3;
+    // Camera - closer, follows player with slight lead
+    const targetCamX = state.px - canvas.width * 0.35;
+    const targetCamY = Math.max(0, (state.py - canvas.height * 0.55)) * 0.5;
+    state.camX += (targetCamX - state.camX) * 4 * dt;
+    state.camY += (targetCamY - state.camY) * 2 * dt;
+
+    // Procedural arm reach toward anchors
+    if (state.webs.length >= 1) {
+      const w0 = state.webs[0];
+      state.armReachR = { x: w0.anchor.x - state.px, y: w0.anchor.y - state.py };
     }
-
-    // Minimum forward velocity (keep the experience moving)
-    if (state.velocity.x < 150) {
-      state.velocity.x += 200 * dt;
+    if (state.webs.length >= 2) {
+      const w1 = state.webs[1];
+      state.armReachL = { x: w1.anchor.x - state.px, y: w1.anchor.y - state.py };
     }
-
-    // Camera follows player smoothly
-    const targetCamX = state.player.x - canvas.width * 0.3;
-    const targetCamY = Math.max(0, state.player.y - canvas.height * 0.5);
-    state.cameraX += (targetCamX - state.cameraX) * 3 * dt;
-    state.cameraY += (targetCamY - state.cameraY) * 2 * dt;
-
-    // Trail
-    state.trail.unshift({ x: state.player.x, y: state.player.y, alpha: 1 });
-    if (state.trail.length > 30) state.trail.pop();
-    for (const t of state.trail) t.alpha -= dt * 3;
-    state.trail = state.trail.filter(t => t.alpha > 0);
 
     // Particles
     for (let i = state.particles.length - 1; i >= 0; i--) {
       const p = state.particles[i];
       p.x += p.vx * dt;
       p.y += p.vy * dt;
-      p.vy += 300 * dt;
-      p.life -= dt * 2.5;
+      p.vy += 500 * dt;
+      p.life -= dt * 3;
       if (p.life <= 0) state.particles.splice(i, 1);
     }
 
-    // World generation
-    if (state.player.x + 2000 > state.worldGenX) {
-      const newCity = generateCity(state.worldGenX, state.worldGenX + 2000, {
+    // World gen
+    if (state.px + 2000 > state.genX) {
+      const city = generateCity(state.genX, state.genX + 2000, {
         buildings: state.buildings,
-        grapplePoints: state.grapplePoints,
+        streetProps: state.streetProps,
       });
-      state.buildings = newCity.buildings;
-      state.grapplePoints = newCity.grapplePoints;
-      state.worldGenX += 2000;
+      state.buildings = city.buildings;
+      state.streetProps = city.streetProps;
+      state.genX += 2000;
     }
 
-    // Cull behind camera
-    state.buildings = state.buildings.filter(b => b.x + b.width > state.cameraX - 300);
-    state.grapplePoints = state.grapplePoints.filter(p => p.x > state.cameraX - 300);
+    // Cull
+    state.buildings = state.buildings.filter(b => b.x + b.w > state.camX - 200);
+    state.streetProps = state.streetProps.filter(p => p.x > state.camX - 200);
 
-    // Whoosh at speed
-    const speed = vecLen(state.velocity);
-    if (speed > 500 && Math.random() < 0.03) {
-      audio.whoosh(speed);
+    // Whoosh
+    const speed = Math.sqrt(state.vx * state.vx + state.vy * state.vy);
+    if (speed > 500 && Math.random() < 0.02) sfx.whoosh(speed);
+  }, []);
+
+  const drawBuilding = useCallback((ctx: CanvasRenderingContext2D, b: Building, groundY: number, camX: number, _camY: number, time: number) => {
+    const bx = b.x - camX;
+    const by = groundY - b.h;
+
+    // Building body
+    ctx.fillStyle = b.color;
+    ctx.fillRect(bx, by, b.w, b.h);
+
+    // Spider-Verse shadow hatching (left side)
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(bx, by, b.w * 0.35, b.h);
+    ctx.clip();
+    ctx.strokeStyle = "rgba(0,0,0,0.4)";
+    ctx.lineWidth = 1;
+    for (let ly = by; ly < by + b.h; ly += 4) {
+      ctx.beginPath();
+      ctx.moveTo(bx, ly);
+      ctx.lineTo(bx + b.w * 0.35, ly);
+      ctx.stroke();
     }
-  }, [generateCity]);
+    ctx.restore();
 
-  const drawSpidey = useCallback((ctx: CanvasRenderingContext2D, x: number, y: number, vx: number, vy: number, swinging: boolean) => {
-    const angle = Math.atan2(vy, vx);
-    const speed = Math.sqrt(vx * vx + vy * vy);
+    // Highlight dots (right side, Spider-Verse Ben-Day)
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(bx + b.w * 0.7, by, b.w * 0.3, b.h);
+    ctx.clip();
+    ctx.fillStyle = "rgba(255,255,255,0.06)";
+    for (let dx = 0; dx < b.w * 0.3; dx += 6) {
+      for (let dy = 0; dy < b.h; dy += 6) {
+        ctx.beginPath();
+        ctx.arc(bx + b.w * 0.7 + dx, by + dy, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+
+    // Outline (thick, angular, Ditko)
+    ctx.strokeStyle = "rgba(255,255,255,0.15)";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(bx, by, b.w, b.h);
+
+    // Windows - grid pattern
+    const winW = 6;
+    const winH = 8;
+    const winGapX = b.w / (Math.floor(b.w / 20));
+    const winGapY = 35;
+    for (let wy = by + 20; wy < by + b.h - 30; wy += winGapY) {
+      for (let wx = bx + 12; wx < bx + b.w - 12; wx += winGapX) {
+        const lit = Math.sin(time * 2 + wx * 0.1 + wy * 0.05) > 0.3;
+        if (lit) {
+          ctx.fillStyle = Math.random() < 0.7 ? "#ffaa33" : Math.random() < 0.5 ? "#66ccff" : "#ff66aa";
+          ctx.fillRect(wx, wy, winW, winH);
+          // Window glow
+          ctx.fillStyle = "rgba(255,200,100,0.05)";
+          ctx.fillRect(wx - 2, wy - 2, winW + 4, winH + 4);
+        } else {
+          ctx.fillStyle = "rgba(0,0,0,0.3)";
+          ctx.fillRect(wx, wy, winW, winH);
+        }
+      }
+    }
+
+    // Fire escape
+    if (b.hasFireEscape) {
+      const feX = b.style % 2 === 0 ? bx + 5 : bx + b.w - 15;
+      ctx.strokeStyle = "rgba(100,100,100,0.7)";
+      ctx.lineWidth = 1.5;
+      for (let fy = by + 40; fy < by + b.h - 20; fy += 50) {
+        ctx.strokeRect(feX, fy, 10, 3);
+        ctx.beginPath();
+        ctx.moveTo(feX + 5, fy + 3);
+        ctx.lineTo(feX + 5, fy + 50);
+        ctx.stroke();
+      }
+    }
+
+    // AC units
+    if (b.hasAC) {
+      for (let ay = by + 60; ay < by + b.h - 40; ay += 80 + Math.random() * 40) {
+        const ax = bx + b.w - 12;
+        ctx.fillStyle = "#555566";
+        ctx.fillRect(ax, ay, 10, 8);
+        ctx.strokeStyle = "rgba(255,255,255,0.1)";
+        ctx.strokeRect(ax, ay, 10, 8);
+      }
+    }
+
+    // Sign (neon style)
+    if (b.h > 150) {
+      const signY = by + b.h * 0.7;
+      ctx.font = "bold 9px monospace";
+      ctx.fillStyle = b.signColor;
+      ctx.shadowColor = b.signColor;
+      ctx.shadowBlur = 6;
+      ctx.fillText(b.signText, bx + 8, signY);
+      ctx.shadowBlur = 0;
+    }
+
+    // Billboard
+    if (b.hasBillboard) {
+      const bbY = by - 40;
+      ctx.fillStyle = "#222";
+      ctx.fillRect(bx + 10, bbY, b.w - 20, 35);
+      ctx.strokeStyle = b.billboardColor;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(bx + 10, bbY, b.w - 20, 35);
+      ctx.font = "bold 8px monospace";
+      ctx.fillStyle = b.billboardColor;
+      const bbText = BILLBOARD_TEXTS[Math.floor(b.x / 100) % BILLBOARD_TEXTS.length];
+      ctx.fillText(bbText, bx + 15, bbY + 20);
+    }
+
+    // Water tower on tall buildings
+    if (b.h > 400 && b.style < 2) {
+      const wtX = bx + b.w * 0.3;
+      const wtY = by - 20;
+      ctx.fillStyle = "#3a2a1a";
+      ctx.fillRect(wtX, wtY, b.w * 0.4, 18);
+      // Legs
+      ctx.strokeStyle = "#555";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(wtX + 5, wtY + 18); ctx.lineTo(wtX + 5, by);
+      ctx.moveTo(wtX + b.w * 0.4 - 5, wtY + 18); ctx.lineTo(wtX + b.w * 0.4 - 5, by);
+      ctx.stroke();
+    }
+  }, []);
+
+  const drawStreetProp = useCallback((ctx: CanvasRenderingContext2D, prop: StreetProp, groundY: number, camX: number) => {
+    const px = prop.x - camX;
+    const py = groundY;
+
+    switch (prop.type) {
+      case "lamp":
+        ctx.strokeStyle = "#555";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px, py - 60);
+        ctx.lineTo(px + 8, py - 65);
+        ctx.stroke();
+        // Light glow
+        ctx.fillStyle = "rgba(255,220,130,0.3)";
+        ctx.beginPath();
+        ctx.arc(px + 8, py - 65, 12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = prop.color;
+        ctx.beginPath();
+        ctx.arc(px + 8, py - 65, 3, 0, Math.PI * 2);
+        ctx.fill();
+        break;
+      case "hydrant":
+        ctx.fillStyle = prop.color;
+        ctx.fillRect(px - 3, py - 14, 6, 14);
+        ctx.fillRect(px - 5, py - 12, 10, 4);
+        break;
+      case "trash":
+        ctx.fillStyle = prop.color;
+        ctx.fillRect(px - 6, py - 16, 12, 16);
+        ctx.fillStyle = "#333";
+        ctx.fillRect(px - 7, py - 18, 14, 3);
+        break;
+      case "car":
+        ctx.fillStyle = prop.color;
+        // Body
+        ctx.fillRect(px - 20, py - 12, 40, 10);
+        // Roof
+        ctx.fillRect(px - 10, py - 18, 20, 7);
+        // Wheels
+        ctx.fillStyle = "#111";
+        ctx.beginPath();
+        ctx.arc(px - 12, py - 2, 4, 0, Math.PI * 2);
+        ctx.arc(px + 12, py - 2, 4, 0, Math.PI * 2);
+        ctx.fill();
+        // Windshield
+        ctx.fillStyle = "rgba(100,180,255,0.4)";
+        ctx.fillRect(px - 9, py - 17, 8, 5);
+        ctx.fillRect(px + 1, py - 17, 8, 5);
+        break;
+      case "sign":
+        ctx.strokeStyle = "#666";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px, py - 35);
+        ctx.stroke();
+        ctx.fillStyle = prop.color;
+        ctx.fillRect(px - 8, py - 40, 16, 10);
+        ctx.font = "5px monospace";
+        ctx.fillStyle = "#000";
+        ctx.fillText("ONE", px - 5, py - 33);
+        break;
+    }
+  }, []);
+
+  const drawSpidey = useCallback((ctx: CanvasRenderingContext2D, state: State) => {
+    const { px, py, vx, vy, onGround, webs, walkPhase, swingPhase } = state;
+    const screenX = px - state.camX;
+    const screenY = py - state.camY;
 
     ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(angle * 0.3); // Subtle body rotation toward velocity
+    ctx.translate(screenX, screenY);
 
-    // Body silhouette — angular Ditko-inspired pose
-    const armSpread = swinging ? 0.8 : 0.4;
-    const legSpread = swinging ? 0.6 : 0.3;
-    const bodyScale = 1.2;
+    const speed = Math.sqrt(vx * vx + vy * vy);
+    const moveAngle = Math.atan2(vy, vx);
 
-    ctx.scale(bodyScale, bodyScale);
+    // Body rotation based on state
+    let bodyRot = 0;
+    if (!onGround && webs.length > 0) {
+      bodyRot = moveAngle * 0.4;
+    } else if (!onGround) {
+      bodyRot = moveAngle * 0.2;
+    }
+    ctx.rotate(bodyRot);
+
+    const scale = 2.2; // Bigger character for closer camera
+    ctx.scale(scale, scale);
 
     // Speed glow
-    if (speed > 300) {
-      const glowSize = 15 + (speed / 100);
-      const glow = ctx.createRadialGradient(0, 0, 5, 0, 0, glowSize);
-      glow.addColorStop(0, "rgba(200, 50, 50, 0.3)");
+    if (speed > 400) {
+      const gAlpha = Math.min((speed - 400) / 1500, 0.3);
+      const glow = ctx.createRadialGradient(0, 0, 5, 0, 0, 25);
+      glow.addColorStop(0, `rgba(200, 50, 50, ${gAlpha})`);
       glow.addColorStop(1, "rgba(200, 50, 50, 0)");
-      ctx.beginPath();
-      ctx.arc(0, 0, glowSize, 0, Math.PI * 2);
       ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, 25, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Torso
+    // Procedural limb positions
+    let armLAngle: number, armRAngle: number;
+    let legLAngle: number, legRAngle: number;
+
+    if (onGround) {
+      // Walking animation
+      armLAngle = Math.sin(walkPhase) * 0.6;
+      armRAngle = -Math.sin(walkPhase) * 0.6;
+      legLAngle = -Math.sin(walkPhase) * 0.5;
+      legRAngle = Math.sin(walkPhase) * 0.5;
+    } else if (webs.length > 0) {
+      // Swing pose - arms reach toward anchors
+      const swingOsc = Math.sin(swingPhase);
+      armRAngle = webs.length >= 1 ? Math.atan2(state.armReachR.y, state.armReachR.x) - bodyRot : -1.2 + swingOsc * 0.3;
+      armLAngle = webs.length >= 2 ? Math.atan2(state.armReachL.y, state.armReachL.x) - bodyRot : 0.8 + swingOsc * 0.2;
+      legLAngle = 0.3 + swingOsc * 0.2;
+      legRAngle = -0.2 + swingOsc * 0.15;
+    } else {
+      // Free fall pose
+      armLAngle = -0.8;
+      armRAngle = -1.0;
+      legLAngle = 0.2;
+      legRAngle = 0.3;
+    }
+
+    // ─── Draw character ───
+
+    // Legs (blue)
+    ctx.strokeStyle = "#1a3a8a";
+    ctx.lineWidth = 3.5;
+    ctx.lineCap = "round";
+
+    // Left leg
+    ctx.save();
+    ctx.rotate(legLAngle);
     ctx.beginPath();
-    ctx.ellipse(0, 0, 6, 10, 0, 0, Math.PI * 2);
-    ctx.fillStyle = COLORS.spidey;
-    ctx.fill();
-    ctx.strokeStyle = COLORS.outline;
-    ctx.lineWidth = 1.5;
+    ctx.moveTo(-2, 8);
+    ctx.lineTo(-4, 16);
+    ctx.lineTo(-3, 22);
     ctx.stroke();
+    // Hatching on leg shadow
+    ctx.strokeStyle = "rgba(0,0,0,0.3)";
+    ctx.lineWidth = 0.5;
+    for (let i = 10; i < 20; i += 2) {
+      ctx.beginPath();
+      ctx.moveTo(-5, i);
+      ctx.lineTo(-2, i);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Right leg
+    ctx.save();
+    ctx.rotate(legRAngle);
+    ctx.strokeStyle = "#1a3a8a";
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.moveTo(2, 8);
+    ctx.lineTo(4, 16);
+    ctx.lineTo(3, 22);
+    ctx.stroke();
+    ctx.restore();
+
+    // Torso (red with web pattern)
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 5.5, 9, 0, 0, Math.PI * 2);
+    ctx.fillStyle = "#cc0000";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(0,0,0,0.6)";
+    ctx.lineWidth = 0.3;
+    // Web pattern lines on torso
+    for (let i = -8; i <= 8; i += 3) {
+      ctx.beginPath();
+      ctx.moveTo(-5, i);
+      ctx.lineTo(5, i);
+      ctx.stroke();
+    }
+    // Vertical web lines
+    ctx.beginPath();
+    ctx.moveTo(0, -9);
+    ctx.lineTo(0, 9);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-3, -8);
+    ctx.lineTo(-4, 8);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(3, -8);
+    ctx.lineTo(4, 8);
+    ctx.stroke();
+
+    // Shadow hatching on torso left
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 5.5, 9, 0, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.strokeStyle = "rgba(0,0,0,0.25)";
+    ctx.lineWidth = 0.7;
+    for (let i = -9; i <= 9; i += 2) {
+      ctx.beginPath();
+      ctx.moveTo(-6, i);
+      ctx.lineTo(-2, i);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Arms
+    // Left arm
+    ctx.save();
+    ctx.rotate(armLAngle);
+    ctx.strokeStyle = "#cc0000";
+    ctx.lineWidth = 3;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(-4, -5);
+    ctx.lineTo(-10, -10);
+    ctx.lineTo(-14, -8);
+    ctx.stroke();
+    // Blue underarm
+    ctx.strokeStyle = "#1a3a8a";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-10, -9);
+    ctx.lineTo(-14, -7);
+    ctx.stroke();
+    ctx.restore();
+
+    // Right arm
+    ctx.save();
+    ctx.rotate(armRAngle);
+    ctx.strokeStyle = "#cc0000";
+    ctx.lineWidth = 3;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(4, -5);
+    ctx.lineTo(10, -10);
+    ctx.lineTo(14, -8);
+    ctx.stroke();
+    ctx.strokeStyle = "#1a3a8a";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(10, -9);
+    ctx.lineTo(14, -7);
+    ctx.stroke();
+    ctx.restore();
 
     // Head
     ctx.beginPath();
-    ctx.ellipse(0, -13, 5, 5.5, 0, 0, Math.PI * 2);
-    ctx.fillStyle = COLORS.spidey;
+    ctx.ellipse(0, -12, 5, 5.5, 0, 0, Math.PI * 2);
+    ctx.fillStyle = "#cc0000";
     ctx.fill();
-    ctx.stroke();
-
-    // Eyes (Ditko large angular white eyes)
-    ctx.beginPath();
-    ctx.moveTo(-3, -14);
-    ctx.lineTo(-1, -16);
-    ctx.lineTo(0, -14);
-    ctx.lineTo(-1, -12);
-    ctx.closePath();
-    ctx.fillStyle = "#ffffff";
-    ctx.fill();
-
-    ctx.beginPath();
-    ctx.moveTo(1, -14);
-    ctx.lineTo(3, -16);
-    ctx.lineTo(4, -14);
-    ctx.lineTo(3, -12);
-    ctx.closePath();
-    ctx.fillStyle = "#ffffff";
-    ctx.fill();
-
-    // Arms
-    ctx.beginPath();
-    ctx.moveTo(-3, -5);
-    ctx.lineTo(-12 * armSpread, -15 * armSpread);
-    ctx.lineTo(-15 * armSpread, -12 * armSpread);
-    ctx.strokeStyle = COLORS.spideyBlue;
-    ctx.lineWidth = 3;
-    ctx.stroke();
-    ctx.strokeStyle = COLORS.outline;
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(3, -5);
-    ctx.lineTo(12 * armSpread, -8 * armSpread);
-    ctx.lineTo(16 * armSpread, -5 * armSpread);
-    ctx.strokeStyle = COLORS.spideyBlue;
-    ctx.lineWidth = 3;
-    ctx.stroke();
-    ctx.strokeStyle = COLORS.outline;
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    // Legs
-    ctx.beginPath();
-    ctx.moveTo(-2, 8);
-    ctx.lineTo(-6 * legSpread, 18);
-    ctx.lineTo(-5 * legSpread, 22);
-    ctx.strokeStyle = COLORS.spideyBlue;
-    ctx.lineWidth = 3;
-    ctx.stroke();
-    ctx.strokeStyle = COLORS.outline;
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(2, 8);
-    ctx.lineTo(8 * legSpread, 16);
-    ctx.lineTo(9 * legSpread, 20);
-    ctx.strokeStyle = COLORS.spideyBlue;
-    ctx.lineWidth = 3;
-    ctx.stroke();
-    ctx.strokeStyle = COLORS.outline;
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    // Web pattern on torso (Ditko signature)
-    ctx.strokeStyle = "rgba(0, 0, 0, 0.4)";
-    ctx.lineWidth = 0.5;
-    for (let i = -8; i <= 8; i += 4) {
+    // Web pattern on head
+    ctx.strokeStyle = "rgba(0,0,0,0.5)";
+    ctx.lineWidth = 0.3;
+    for (let a = 0; a < Math.PI * 2; a += 0.5) {
       ctx.beginPath();
-      ctx.moveTo(-6, i);
-      ctx.lineTo(6, i);
+      ctx.moveTo(0, -12);
+      ctx.lineTo(Math.cos(a) * 5, -12 + Math.sin(a) * 5.5);
       ctx.stroke();
     }
+    // Concentric web rings
+    for (let r = 2; r <= 5; r += 1.5) {
+      ctx.beginPath();
+      ctx.ellipse(0, -12, r, r * 1.1, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Eyes (large, angular, white - Ditko style)
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.moveTo(-3.5, -14);
+    ctx.lineTo(-1.5, -16);
+    ctx.lineTo(0, -13.5);
+    ctx.lineTo(-2, -11.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#000";
+    ctx.lineWidth = 0.5;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(1.5, -14);
+    ctx.lineTo(3.5, -16);
+    ctx.lineTo(5, -13.5);
+    ctx.lineTo(3, -11.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
 
     ctx.restore();
   }, []);
@@ -580,233 +855,207 @@ export default function Home() {
 
     const w = canvas.width;
     const h = canvas.height;
+    const groundY = h - GROUND_Y_OFFSET;
 
-    // Sky gradient — deep cinematic
+    // ─── Sky ───
     const sky = ctx.createLinearGradient(0, 0, 0, h);
-    sky.addColorStop(0, COLORS.sky1);
-    sky.addColorStop(0.5, COLORS.sky2);
-    sky.addColorStop(1, COLORS.sky3);
+    sky.addColorStop(0, "#0a0e27");
+    sky.addColorStop(0.4, "#1a0a3e");
+    sky.addColorStop(0.8, "#2d1b69");
+    sky.addColorStop(1, "#1a0533");
     ctx.fillStyle = sky;
     ctx.fillRect(0, 0, w, h);
 
-    // Halftone overlay (Ditko texture)
-    ctx.globalAlpha = 0.04;
-    for (let hx = 0; hx < w; hx += 8) {
-      for (let hy = 0; hy < h; hy += 8) {
-        if ((hx + hy) % 16 === 0) {
-          ctx.fillStyle = "#ffffff";
-          ctx.fillRect(hx, hy, 2, 2);
-        }
-      }
-    }
-    ctx.globalAlpha = 1;
-
     // Stars
-    const starSeed = seeded(42);
-    ctx.fillStyle = "#ffffff";
-    for (let i = 0; i < 80; i++) {
-      const sx = (starSeed() * w * 3 - state.cameraX * 0.02) % w;
-      const sy = starSeed() * h * 0.5;
-      const ss = 0.5 + starSeed() * 1.5;
-      ctx.globalAlpha = 0.3 + Math.sin(state.time * 2 + i) * 0.2;
-      ctx.fillRect(sx, sy, ss, ss);
+    const starR = sr(77);
+    ctx.fillStyle = "#fff";
+    for (let i = 0; i < 60; i++) {
+      const sx = (starR() * w * 2 - state.camX * 0.01) % w;
+      const sy = starR() * h * 0.35;
+      ctx.globalAlpha = 0.2 + Math.sin(state.time * 1.5 + i * 0.7) * 0.15;
+      ctx.fillRect(sx, sy, 1 + starR(), 1 + starR());
     }
     ctx.globalAlpha = 1;
 
-    // Buildings sorted by layer (far to near)
-    const sorted = [...state.buildings].sort((a, b) => a.layer - b.layer);
-
-    for (const b of sorted) {
-      const parallax = b.layer === 0 ? 0.15 : b.layer === 1 ? 0.5 : 0.85;
-      const sx = b.x - state.cameraX * parallax;
-      if (sx + b.width < -50 || sx > w + 50) continue;
-
-      const by = h - b.height;
-      const alpha = b.layer === 0 ? 0.4 : b.layer === 1 ? 0.7 : 1;
-      const fillColor = b.layer === 0 ? COLORS.buildingFar : b.layer === 1 ? COLORS.buildingMid : COLORS.building;
-
-      ctx.globalAlpha = alpha;
-
-      // Building body
-      ctx.fillStyle = fillColor;
-      ctx.fillRect(sx, by, b.width, b.height);
-
-      // Angular Ditko outline (thick white edge)
-      if (b.layer >= 1) {
-        ctx.strokeStyle = COLORS.outlineGlow;
-        ctx.lineWidth = b.layer === 2 ? 2 : 1;
-        ctx.strokeRect(sx, by, b.width, b.height);
+    // ─── Far background buildings (with chromatic aberration) ───
+    ctx.save();
+    for (const b of state.buildings) {
+      if (b.h < 300) {
+        const farX = b.x - state.camX * 0.15;
+        if (farX + b.w < -50 || farX > w + 50) continue;
+        const farY = groundY - b.h * 0.4;
+        // Chromatic aberration - RGB split
+        ctx.globalAlpha = 0.15;
+        ctx.fillStyle = "rgba(255,50,50,0.3)";
+        ctx.fillRect(farX - 2, farY, b.w * 0.7, b.h * 0.4);
+        ctx.fillStyle = "rgba(50,50,255,0.3)";
+        ctx.fillRect(farX + 2, farY, b.w * 0.7, b.h * 0.4);
+        ctx.fillStyle = "#1a1a3a";
+        ctx.globalAlpha = 0.25;
+        ctx.fillRect(farX, farY, b.w * 0.7, b.h * 0.4);
       }
+    }
+    ctx.restore();
+    ctx.globalAlpha = 1;
 
-      // Windows — warm/cool/pink mix
-      for (const win of b.windows) {
-        const wx = sx + win.rx * (b.width - 8) + 4;
-        const wy = by + win.ry * (b.height - 12) + 6;
-        const wColor = win.color === 0 ? COLORS.windowWarm : win.color === 1 ? COLORS.windowCool : COLORS.windowPink;
-        const flicker = 0.5 + Math.sin(state.time * 3 + win.rx * 10 + win.ry * 7) * 0.2;
-        ctx.globalAlpha = alpha * flicker;
-        ctx.fillStyle = wColor;
-        ctx.fillRect(wx, wy, 3, 4);
-
-        // Window glow
-        if (b.layer === 2 && Math.random() < 0.01) {
-          ctx.globalAlpha = 0.1;
-          ctx.fillRect(wx - 2, wy - 2, 7, 8);
-        }
-      }
-
-      // Water tower
-      if (b.hasWaterTower) {
-        ctx.globalAlpha = alpha;
-        ctx.fillStyle = "#2a1a0a";
-        ctx.fillRect(sx + b.width * 0.3, by - 25, b.width * 0.4, 20);
-        ctx.fillRect(sx + b.width * 0.35, by - 35, 3, 12);
-        ctx.fillRect(sx + b.width * 0.6, by - 35, 3, 12);
-        ctx.strokeStyle = COLORS.outlineGlow;
+    // ─── Mid buildings ───
+    for (const b of state.buildings) {
+      if (b.h >= 200 && b.h < 350) {
+        const midX = b.x - state.camX * 0.5;
+        if (midX + b.w < -50 || midX > w + 50) continue;
+        const midY = groundY - b.h * 0.7;
+        ctx.fillStyle = b.color;
+        ctx.globalAlpha = 0.5;
+        ctx.fillRect(midX, midY, b.w * 0.85, b.h * 0.7);
+        // Hatching
+        ctx.strokeStyle = "rgba(0,0,0,0.2)";
         ctx.lineWidth = 0.5;
-        ctx.strokeRect(sx + b.width * 0.3, by - 25, b.width * 0.4, 20);
-      }
-
-      // Antenna
-      if (b.hasAntenna) {
-        ctx.globalAlpha = alpha;
-        ctx.strokeStyle = COLORS.outline;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(sx + b.width / 2, by);
-        ctx.lineTo(sx + b.width / 2, by - 30);
-        ctx.stroke();
-        // Blinking light
-        if (Math.sin(state.time * 4) > 0.5) {
-          ctx.fillStyle = "#ff3333";
+        for (let ly = midY; ly < midY + b.h * 0.25; ly += 3) {
           ctx.beginPath();
-          ctx.arc(sx + b.width / 2, by - 30, 2, 0, Math.PI * 2);
-          ctx.fill();
+          ctx.moveTo(midX, ly);
+          ctx.lineTo(midX + b.w * 0.3, ly);
+          ctx.stroke();
         }
       }
     }
     ctx.globalAlpha = 1;
 
-    // Grapple points (visible glowing nodes)
-    for (const gp of state.grapplePoints) {
-      const parallax = 0.85;
-      const gpx = gp.x - state.cameraX * parallax;
-      const gpy = h - gp.y;
-      if (gpx < -20 || gpx > w + 20) continue;
-
-      const pulse = 0.6 + Math.sin(state.time * 4 + gp.x * 0.01) * 0.4;
-
-      // Outer glow
-      ctx.beginPath();
-      ctx.arc(gpx, gpy, 8 * pulse, 0, Math.PI * 2);
-      ctx.fillStyle = COLORS.grappleGlow;
-      ctx.fill();
-
-      // Core
-      ctx.beginPath();
-      ctx.arc(gpx, gpy, 3, 0, Math.PI * 2);
-      ctx.fillStyle = COLORS.grappleNode;
-      ctx.globalAlpha = 0.7 + pulse * 0.3;
-      ctx.fill();
-      ctx.globalAlpha = 1;
+    // ─── Near buildings (full detail) ───
+    const nearBuildings = state.buildings.filter(b => {
+      const bx = b.x - state.camX;
+      return bx + b.w > -100 && bx < w + 100;
+    });
+    for (const b of nearBuildings) {
+      drawBuilding(ctx, b, groundY, state.camX, state.camY, state.time);
     }
 
-    // Trail
-    for (let i = 1; i < state.trail.length; i++) {
-      const t = state.trail[i];
-      const prev = state.trail[i - 1];
-      const tx = t.x - state.cameraX * 0.85;
-      const px = prev.x - state.cameraX * 0.85;
-      ctx.beginPath();
-      ctx.moveTo(px, prev.y);
-      ctx.lineTo(tx, t.y);
-      ctx.strokeStyle = COLORS.trail;
-      ctx.globalAlpha = t.alpha * 0.5;
-      ctx.lineWidth = 2 * t.alpha;
-      ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
+    // ─── Street / Ground ───
+    // Sidewalk
+    ctx.fillStyle = "#2a2a3a";
+    ctx.fillRect(0, groundY, w, GROUND_Y_OFFSET);
+    // Curb
+    ctx.fillStyle = "#444455";
+    ctx.fillRect(0, groundY, w, 3);
+    // Road markings
+    ctx.strokeStyle = "#ffcc00";
+    ctx.lineWidth = 2;
+    ctx.setLineDash([20, 15]);
+    ctx.beginPath();
+    ctx.moveTo(0, groundY + 40);
+    ctx.lineTo(w, groundY + 40);
+    ctx.stroke();
+    ctx.setLineDash([]);
 
-    // Web line
-    if (state.swinging && state.anchor) {
-      const px = state.player.x - state.cameraX * 0.85;
-      const ax = state.anchor.x - state.cameraX * 0.85;
+    // Street props
+    for (const prop of state.streetProps) {
+      const propScreenX = prop.x - state.camX;
+      if (propScreenX < -50 || propScreenX > w + 50) continue;
+      drawStreetProp(ctx, prop, groundY, state.camX);
+    }
+
+    // ─── Web lines ───
+    for (let i = 0; i < state.webs.length; i++) {
+      const web = state.webs[i];
+      const ax = web.anchor.x - state.camX;
+      const ay = web.anchor.y - state.camY;
+      const playerScreenX = state.px - state.camX;
+      const playerScreenY = state.py - state.camY;
+
+      // Wrist position (procedural)
+      const wristOffX = i === 0 ? 14 * 2.2 : -14 * 2.2;
+      const wristOffY = -8 * 2.2;
+      const wristX = playerScreenX + wristOffX * Math.cos(0);
+      const wristY = playerScreenY + wristOffY;
 
       // Web glow
       ctx.beginPath();
-      ctx.moveTo(px, state.player.y);
-      ctx.lineTo(ax, state.anchor.y);
-      ctx.strokeStyle = COLORS.webGlow;
+      ctx.moveTo(wristX, wristY);
+      // Catenary curve approximation
+      const midX = (wristX + ax) / 2;
+      const midY = (wristY + ay) / 2 + 15 * (1 - Math.min(web.age, 1));
+      ctx.quadraticCurveTo(midX, midY, ax, ay);
+      ctx.strokeStyle = "rgba(200,230,255,0.3)";
       ctx.lineWidth = 3;
       ctx.stroke();
 
       // Web line
       ctx.beginPath();
-      ctx.moveTo(px, state.player.y);
-      ctx.lineTo(ax, state.anchor.y);
-      ctx.strokeStyle = COLORS.web;
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([4, 4]);
+      ctx.moveTo(wristX, wristY);
+      ctx.quadraticCurveTo(midX, midY, ax, ay);
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1.2;
       ctx.stroke();
-      ctx.setLineDash([]);
 
-      // Anchor point burst
+      // Anchor burst
       ctx.beginPath();
-      ctx.arc(ax, state.anchor.y, 4, 0, Math.PI * 2);
-      ctx.fillStyle = COLORS.web;
+      ctx.arc(ax, ay, 3, 0, Math.PI * 2);
+      ctx.fillStyle = "#ffffff";
       ctx.fill();
     }
 
-    // Player (Spider-Man)
-    const playerScreenX = state.player.x - state.cameraX * 0.85;
-    drawSpidey(ctx, playerScreenX, state.player.y, state.velocity.x, state.velocity.y, state.swinging);
+    // ─── Spider-Man ───
+    drawSpidey(ctx, state);
 
-    // Particles
+    // ─── Particles ───
     for (const p of state.particles) {
-      const ppx = p.x - state.cameraX * 0.85;
+      const ppx = p.x - state.camX;
+      const ppy = p.y - state.camY;
       ctx.beginPath();
-      ctx.arc(ppx, p.y, p.size * p.life, 0, Math.PI * 2);
-      ctx.fillStyle = p.color;
-      ctx.globalAlpha = p.life;
+      ctx.arc(ppx, ppy, p.size * p.life, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(200,230,255,${p.life})`;
       ctx.fill();
     }
-    ctx.globalAlpha = 1;
 
-    // Lens flare when moving fast (MCU cinematic touch)
-    const speed = vecLen(state.velocity);
-    if (speed > 400) {
-      const flareAlpha = Math.min((speed - 400) / 1000, 0.2);
-      const flareGrad = ctx.createRadialGradient(w * 0.7, h * 0.2, 0, w * 0.7, h * 0.2, 200);
-      flareGrad.addColorStop(0, `rgba(255, 200, 100, ${flareAlpha})`);
-      flareGrad.addColorStop(1, "rgba(255, 200, 100, 0)");
-      ctx.fillStyle = flareGrad;
+    // ─── Lens flare (MCU cinematic) ───
+    const speed = Math.sqrt(state.vx * state.vx + state.vy * state.vy);
+    if (speed > 500) {
+      const fAlpha = Math.min((speed - 500) / 1500, 0.15);
+      const flare = ctx.createRadialGradient(w * 0.75, h * 0.15, 0, w * 0.75, h * 0.15, 180);
+      flare.addColorStop(0, `rgba(255,200,100,${fAlpha})`);
+      flare.addColorStop(1, "rgba(255,200,100,0)");
+      ctx.fillStyle = flare;
       ctx.fillRect(0, 0, w, h);
     }
 
-    // Vignette (cinematic framing)
-    const vignette = ctx.createRadialGradient(w / 2, h / 2, h * 0.3, w / 2, h / 2, h * 0.9);
-    vignette.addColorStop(0, "rgba(0,0,0,0)");
-    vignette.addColorStop(1, "rgba(0,0,0,0.4)");
-    ctx.fillStyle = vignette;
+    // ─── Vignette ───
+    const vig = ctx.createRadialGradient(w / 2, h / 2, h * 0.35, w / 2, h / 2, h * 0.85);
+    vig.addColorStop(0, "rgba(0,0,0,0)");
+    vig.addColorStop(1, "rgba(0,0,0,0.5)");
+    ctx.fillStyle = vig;
     ctx.fillRect(0, 0, w, h);
 
-    // Minimal UI — just a subtle "TAP" hint that fades
-    if (state.time < 4) {
-      ctx.globalAlpha = Math.max(0, 1 - state.time / 4);
-      ctx.font = "14px monospace";
+    // ─── Speed lines (Spider-Verse) ───
+    if (speed > 600) {
+      const lineCount = Math.floor((speed - 600) / 100);
+      ctx.strokeStyle = "rgba(255,255,255,0.1)";
+      ctx.lineWidth = 1;
+      for (let i = 0; i < Math.min(lineCount, 8); i++) {
+        const lx = Math.random() * w;
+        const ly = Math.random() * h;
+        const len = 30 + Math.random() * 50;
+        ctx.beginPath();
+        ctx.moveTo(lx, ly);
+        ctx.lineTo(lx - len, ly + len * 0.1);
+        ctx.stroke();
+      }
+    }
+
+    // ─── UI hint (fades) ───
+    if (state.time < 5) {
+      ctx.globalAlpha = Math.max(0, 1 - state.time / 5);
+      ctx.font = "bold 14px monospace";
       ctx.fillStyle = "#ffffff";
       ctx.textAlign = "center";
-      ctx.fillText("TAP TO SWING", w / 2, h - 40);
+      ctx.fillText("TAP TO SHOOT WEB  |  DOUBLE-TAP TO RELEASE", w / 2, h - 30);
       ctx.textAlign = "left";
       ctx.globalAlpha = 1;
     }
-  }, [drawSpidey]);
+  }, [drawBuilding, drawStreetProp, drawSpidey]);
 
   const gameLoop = useCallback((ts: number) => {
     if (lastTRef.current === 0) lastTRef.current = ts;
     const dt = (ts - lastTRef.current) / 1000;
     lastTRef.current = ts;
-
     update(dt);
     render();
     rafRef.current = requestAnimationFrame(gameLoop);
@@ -817,73 +1066,90 @@ export default function Home() {
     const canvas = canvasRef.current;
     if (!state || !canvas) return;
 
-    if (state.tapState === "ready") {
-      // Attach to nearest grapple point
-      const gp = findBestGrapple(state, canvas);
-      if (gp) {
-        const worldY = canvas.height - gp.y;
-        state.anchor = { x: gp.x, y: worldY };
-        const dx = state.player.x - gp.x;
-        const dy = state.player.y - worldY;
-        state.ropeLen = Math.sqrt(dx * dx + dy * dy);
-        state.swinging = true;
-        state.tapState = "attached";
-        audio.webShoot();
-        spawnWebParticles(state, gp.x, worldY);
-      }
-    } else {
-      // Release
-      state.swinging = false;
-      state.anchor = null;
-      state.tapState = "ready";
-      audio.webRelease();
+    const now = performance.now();
+    const timeSinceLast = now - state.lastTap;
+    state.lastTap = now;
 
-      // Boost on release (momentum preservation + small upward kick)
-      state.velocity.y -= 80;
-      state.velocity.x *= 1.05;
-      spawnWebParticles(state, state.player.x, state.player.y);
+    // Double-tap: release all webs
+    if (timeSinceLast < DOUBLE_TAP_MS && state.webs.length > 0) {
+      state.webs = [];
+      state.vy -= 100; // small upward kick on release
+      state.vx *= 1.08; // momentum boost
+      sfx.webRelease();
+      // Particles
+      for (let i = 0; i < 8; i++) {
+        state.particles.push({
+          x: state.px, y: state.py,
+          vx: (Math.random() - 0.5) * 200,
+          vy: -Math.random() * 200,
+          life: 1, size: 2 + Math.random() * 3,
+        });
+      }
+      return;
     }
-  }, [findBestGrapple, spawnWebParticles]);
+
+    // Single tap: shoot web (up to MAX_WEBS)
+    if (state.webs.length >= MAX_WEBS) {
+      // Release oldest, then shoot new
+      state.webs.shift();
+      sfx.webRelease();
+    }
+
+    // Ground jump if on ground
+    if (state.onGround) {
+      state.vy = JUMP_VY;
+      state.onGround = false;
+    }
+
+    const grapple = findGrapple(state, canvas);
+    if (grapple) {
+      const dx = state.px - grapple.x;
+      const dy = state.py - grapple.y;
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      state.webs.push({
+        anchor: grapple,
+        ropeLen: dist,
+        age: 0,
+      });
+      sfx.webShoot();
+
+      // Particles at anchor
+      for (let i = 0; i < 5; i++) {
+        state.particles.push({
+          x: grapple.x, y: grapple.y,
+          vx: (Math.random() - 0.5) * 150,
+          vy: (Math.random() - 0.5) * 150,
+          life: 1, size: 2 + Math.random() * 2,
+        });
+      }
+    }
+  }, [findGrapple]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-
     const resize = () => {
       canvas.width = window.innerWidth;
       canvas.height = window.innerHeight;
     };
     resize();
     window.addEventListener("resize", resize);
-
-    initState();
+    init();
     lastTRef.current = 0;
     rafRef.current = requestAnimationFrame(gameLoop);
-
     return () => {
       window.removeEventListener("resize", resize);
       cancelAnimationFrame(rafRef.current);
     };
-  }, [initState, gameLoop]);
+  }, [init, gameLoop]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-
-    const onPointer = (e: PointerEvent) => {
-      e.preventDefault();
-      handleTap();
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.code === "Space") {
-        e.preventDefault();
-        handleTap();
-      }
-    };
-
+    const onPointer = (e: PointerEvent) => { e.preventDefault(); handleTap(); };
+    const onKey = (e: KeyboardEvent) => { if (e.code === "Space") { e.preventDefault(); handleTap(); } };
     canvas.addEventListener("pointerdown", onPointer);
     window.addEventListener("keydown", onKey);
-
     return () => {
       canvas.removeEventListener("pointerdown", onPointer);
       window.removeEventListener("keydown", onKey);
