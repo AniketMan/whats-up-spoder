@@ -93,6 +93,16 @@ interface StreetProp {
 
 interface Particle { x: number; y: number; vx: number; vy: number; life: number; size: number; }
 
+interface TrafficCar {
+  x: number;
+  lane: number; // 0=near lane (right-moving), 1=far lane (left-moving)
+  vx: number;
+  color: string;
+  type: "sedan" | "taxi" | "suv";
+  w: number;
+  h: number;
+}
+
 interface GameState {
   px: number; py: number;
   vx: number; vy: number;
@@ -100,6 +110,7 @@ interface GameState {
   onGround: boolean;
   buildings: Building[];
   streetProps: StreetProp[];
+  traffic: TrafficCar[];
   particles: Particle[];
   camX: number; camY: number;
   time: number;
@@ -398,6 +409,7 @@ export default function Home() {
       onGround: true,
       buildings: city.buildings,
       streetProps: city.streetProps,
+      traffic: [],
       particles: [],
       camX: 0, camY: 0,
       time: 0,
@@ -552,6 +564,32 @@ export default function Home() {
       state.streetProps = city.streetProps;
       state.genX += 2000;
     }
+
+    // ─── Traffic: spawn, move, cull ───
+    // Spawn new traffic cars ahead of camera
+    const trafficViewRight = state.camX + canvas.width / ZOOM + 200;
+    const trafficViewLeft = state.camX - 200;
+    if (state.traffic.length < 12) {
+      // Spawn from right side (near lane, moving right) or left side (far lane, moving left)
+      if (Math.random() < 0.4 * dt * 60) {
+        const lane = Math.random() < 0.5 ? 0 : 1;
+        const spawnX = lane === 0 ? trafficViewRight + Math.random() * 100 : trafficViewLeft - Math.random() * 100;
+        const baseSpeed = 120 + Math.random() * 130;
+        const vx = lane === 0 ? -baseSpeed : baseSpeed; // lane 0 comes from right (oncoming), lane 1 goes right
+        const types: TrafficCar["type"][] = ["sedan", "sedan", "taxi", "suv"];
+        const type = types[Math.floor(Math.random() * types.length)];
+        const color = type === "taxi" ? "#ffcc00" : CAR_COLORS[Math.floor(Math.random() * CAR_COLORS.length)];
+        const w = type === "suv" ? 48 : 38;
+        const h = type === "suv" ? 16 : 12;
+        state.traffic.push({ x: spawnX, lane, vx, color, type, w, h });
+      }
+    }
+    // Move traffic
+    for (const car of state.traffic) {
+      car.x += car.vx * dt;
+    }
+    // Cull traffic that left the view
+    state.traffic = state.traffic.filter(c => c.x > state.camX - 400 && c.x < state.camX + canvas.width / ZOOM + 400);
 
     // Cull behind camera
     state.buildings = state.buildings.filter(b => b.x + b.w > state.camX - 300);
@@ -1046,38 +1084,88 @@ export default function Home() {
       ctx.fillRect(sx, sy, 1.5, 1.5);
     }
 
-    // ─── Far background (chromatic aberration) ───
+    // ─── Far background (0.12x parallax) ─── Strong chromatic aberration + silhouettes
+    const playerSpeed = Math.sqrt(state.vx * state.vx + state.vy * state.vy);
+    const aberrationPx = 4 + Math.min(playerSpeed / 200, 4); // 4-8px based on speed
+
     for (const b of state.buildings) {
+      const farScale = 0.45;
       const farX = (b.x - state.camX) * 0.12;
-      if (farX + b.w * 0.5 < -50 || farX > zw + 50) continue;
-      const farH = b.h * 0.3;
+      const farW = b.w * farScale;
+      if (farX + farW < -60 || farX > zw + 60) continue;
+      const farH = b.h * 0.35;
       const farY = groundY - farH;
 
-      // RGB channel split (6px offset for visibility)
-      ctx.globalAlpha = 0.12;
-      ctx.fillStyle = "#ff3333";
-      ctx.fillRect(farX - 5, farY, b.w * 0.5, farH);
-      ctx.fillStyle = "#3333ff";
-      ctx.fillRect(farX + 5, farY, b.w * 0.5, farH);
-      ctx.fillStyle = "#33ff33";
-      ctx.fillRect(farX, farY, b.w * 0.5, farH);
-      ctx.globalAlpha = 0.2;
-      ctx.fillStyle = "#0a0a1a";
-      ctx.fillRect(farX, farY, b.w * 0.5, farH);
+      // Chromatic aberration: red channel offset left, blue offset right
+      ctx.globalAlpha = 0.25;
+      ctx.fillStyle = "#ff2244";
+      ctx.fillRect(farX - aberrationPx, farY, farW, farH);
+      ctx.fillStyle = "#2244ff";
+      ctx.fillRect(farX + aberrationPx, farY, farW, farH);
+
+      // Main silhouette (dark)
+      ctx.globalAlpha = 0.4;
+      ctx.fillStyle = "#080812";
+      ctx.fillRect(farX, farY, farW, farH);
+
+      // Glowing window grid (tiny dots of light)
+      ctx.globalAlpha = 0.6;
+      const winSpX = 8, winSpY = 10;
+      for (let wy = farY + 6; wy < farY + farH - 8; wy += winSpY) {
+        for (let wx = farX + 4; wx < farX + farW - 4; wx += winSpX) {
+          // Pseudo-random lit state using position
+          if (Math.sin(wx * 3.7 + wy * 2.3) > 0.1) {
+            const warmth = Math.sin(wx * 1.1 + wy * 0.7);
+            ctx.fillStyle = warmth > 0.3 ? "#ffcc44" : warmth > -0.2 ? "#66ccff" : "#ff6688";
+            ctx.fillRect(wx, wy, 3, 4);
+          }
+        }
+      }
     }
     ctx.globalAlpha = 1;
 
-    // ─── Mid background ───
+    // ─── Mid background (0.4x parallax) ─── Colored building masses with windows
     for (const b of state.buildings) {
+      const midScale = 0.65;
       const midX = (b.x - state.camX) * 0.4;
-      if (midX + b.w * 0.7 < -50 || midX > zw + 50) continue;
+      const midW = b.w * midScale;
+      if (midX + midW < -60 || midX > zw + 60) continue;
       const midH = b.h * 0.55;
       const midY = groundY - midH;
+
+      // Slight chromatic fringe on mid layer (half strength)
+      ctx.globalAlpha = 0.12;
+      ctx.fillStyle = "#ff3366";
+      ctx.fillRect(midX - aberrationPx * 0.4, midY, midW, midH);
+      ctx.fillStyle = "#3366ff";
+      ctx.fillRect(midX + aberrationPx * 0.4, midY, midW, midH);
+
+      // Building mass
+      ctx.globalAlpha = 0.55;
       ctx.fillStyle = b.color;
-      ctx.globalAlpha = 0.35;
-      ctx.fillRect(midX, midY, b.w * 0.7, midH);
-      // Subtle hatching
-      drawDiagonalHatch(ctx, midX, midY, b.w * 0.25, midH, 0.15, 6);
+      ctx.fillRect(midX, midY, midW, midH);
+
+      // Shadow hatching (left side)
+      drawDiagonalHatch(ctx, midX, midY, midW * 0.3, midH, 0.2, 5);
+
+      // Window grid (larger than far layer)
+      ctx.globalAlpha = 0.5;
+      const mWinSpX = 10, mWinSpY = 14;
+      for (let wy = midY + 10; wy < midY + midH - 12; wy += mWinSpY) {
+        for (let wx = midX + 6; wx < midX + midW - 6; wx += mWinSpX) {
+          if (Math.sin(wx * 2.1 + wy * 1.7 + b.x * 0.01) > 0.05) {
+            const warmth = Math.sin(wx * 0.8 + wy * 0.5);
+            ctx.fillStyle = warmth > 0.4 ? "#ffdd55" : warmth > -0.1 ? "#55bbff" : "#ff7799";
+            ctx.fillRect(wx, wy, 4, 5);
+          }
+        }
+      }
+
+      // Ink edge (subtle)
+      ctx.globalAlpha = 0.3;
+      ctx.strokeStyle = "#000";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(midX, midY, midW, midH);
     }
     ctx.globalAlpha = 1;
 
@@ -1149,6 +1237,81 @@ export default function Home() {
       const propScreenX = prop.x - state.camX;
       if (propScreenX < -30 || propScreenX > zw + 30) continue;
       drawStreetProp(ctx, prop, groundY, state.camX);
+    }
+
+    // ─── Moving Traffic ───
+    for (const car of state.traffic) {
+      const cx = car.x - state.camX;
+      if (cx < -60 || cx > zw + 60) continue;
+      // Lane Y positions: lane 0 = near (bottom), lane 1 = far (top)
+      const laneY = car.lane === 0 ? groundY + 65 : groundY + 35;
+      const facingRight = car.vx > 0;
+
+      // Shadow
+      ctx.fillStyle = "rgba(0,0,0,0.3)";
+      ctx.fillRect(cx - car.w / 2 + 2, laneY + 2, car.w, car.h * 0.4);
+
+      // Body
+      ctx.fillStyle = car.color;
+      ctx.fillRect(cx - car.w / 2, laneY - car.h, car.w, car.h);
+      // Roof (smaller rectangle on top)
+      const roofInset = car.type === "suv" ? 6 : 5;
+      ctx.fillStyle = car.color;
+      ctx.fillRect(cx - car.w / 2 + roofInset, laneY - car.h - 6, car.w - roofInset * 2, 6);
+
+      // Windshield
+      ctx.fillStyle = "rgba(80,160,220,0.6)";
+      const wsX = facingRight ? cx + car.w / 2 - roofInset - 8 : cx - car.w / 2 + roofInset;
+      ctx.fillRect(wsX, laneY - car.h - 5, 8, 5);
+
+      // Outline
+      ctx.strokeStyle = "#000";
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(cx - car.w / 2, laneY - car.h, car.w, car.h);
+
+      // Wheels
+      ctx.fillStyle = "#111";
+      ctx.beginPath();
+      ctx.arc(cx - car.w / 2 + 8, laneY, 3.5, 0, Math.PI * 2);
+      ctx.arc(cx + car.w / 2 - 8, laneY, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Headlights (white glow in direction of travel)
+      const hlX = facingRight ? cx + car.w / 2 : cx - car.w / 2;
+      ctx.fillStyle = "rgba(255,255,220,0.9)";
+      ctx.beginPath();
+      ctx.arc(hlX, laneY - car.h * 0.5, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      // Headlight beam
+      ctx.fillStyle = "rgba(255,255,200,0.12)";
+      ctx.beginPath();
+      if (facingRight) {
+        ctx.moveTo(hlX, laneY - car.h * 0.5 - 3);
+        ctx.lineTo(hlX + 35, laneY - car.h * 0.5 - 8);
+        ctx.lineTo(hlX + 35, laneY - car.h * 0.5 + 8);
+        ctx.lineTo(hlX, laneY - car.h * 0.5 + 3);
+      } else {
+        ctx.moveTo(hlX, laneY - car.h * 0.5 - 3);
+        ctx.lineTo(hlX - 35, laneY - car.h * 0.5 - 8);
+        ctx.lineTo(hlX - 35, laneY - car.h * 0.5 + 8);
+        ctx.lineTo(hlX, laneY - car.h * 0.5 + 3);
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      // Taillights (red glow on opposite side)
+      const tlX = facingRight ? cx - car.w / 2 : cx + car.w / 2;
+      ctx.fillStyle = "rgba(255,30,30,0.9)";
+      ctx.beginPath();
+      ctx.arc(tlX, laneY - car.h * 0.3, 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.arc(tlX, laneY - car.h * 0.7, 2, 0, Math.PI * 2);
+      ctx.fill();
+      // Taillight glow
+      ctx.fillStyle = "rgba(255,20,20,0.08)";
+      ctx.beginPath();
+      ctx.arc(tlX, laneY - car.h * 0.5, 8, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     // ─── Web lines ───
