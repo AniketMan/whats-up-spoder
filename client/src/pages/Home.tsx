@@ -685,8 +685,19 @@ export default function Home() {
     }
 
     // Ground collision: character origin is at torso center, feet extend below
+    // The feet position depends on body angle. When upright (angle=0), feet are directly below.
+    // When rotated, the effective vertical extent is reduced by cos(angle).
+    // Use the full upright offset as the collision boundary (most generous) so he never clips through.
     // At 0.95 scale: hip(8) + thigh(11) + shin(10) + foot(2.5) ≈ 31.5 * 0.95 ≈ 30
     const feetOffset = 30;
+    // Near-ground detection: start correcting body angle when close to ground
+    const nearGroundThreshold = groundY - feetOffset - 40;
+    if (state.py >= nearGroundThreshold && state.webs.length === 0) {
+      // Gradually snap body upright as we approach ground
+      const groundProximity = Math.min(1, (state.py - nearGroundThreshold) / 40);
+      state.bodyAngle *= (1 - groundProximity * 0.3);
+      state.angularVel *= (1 - groundProximity * 0.5);
+    }
     if (state.py >= groundY - feetOffset) {
       state.py = groundY - feetOffset;
       if (state.vy > 100) {
@@ -696,6 +707,8 @@ export default function Home() {
         state.vy = 0;
       }
       state.onGround = true;
+      state.bodyAngle = 0; // Snap upright on ground
+      state.angularVel = 0;
       state.vx *= 0.98;
       state.walkPhase += state.vx * dt * 0.012;
       if (state.webs.length > 0) state.webs = [];
@@ -708,9 +721,10 @@ export default function Home() {
 
     // Camera (zoomed in, follows with lead)
     const targetCamX = state.px - (canvas.width / ZOOM) * 0.3;
-    const targetCamY = Math.max(0, (state.py - (canvas.height / ZOOM) * 0.5)) * 0.4;
+    // camY disabled: buildings/ground render at fixed screen positions without camY offset
+    // Vertical camera would require all scene elements to also subtract camY
+    state.camY = 0;
     state.camX += (targetCamX - state.camX) * 3.5 * dt;
-    state.camY += (targetCamY - state.camY) * 2 * dt;
 
     // Particles
     for (let i = state.particles.length - 1; i >= 0; i--) {
@@ -2243,8 +2257,9 @@ export default function Home() {
       const dx = state.px - grapple.x;
       const dy = state.py - grapple.y;
       const dist = Math.sqrt(dx * dx + dy * dy);
-      // Alternate hands: first web = right, second = left
-      const hand = state.webs.length === 0 ? "right" : "left";
+      // Assign hand: use whichever hand is NOT already holding a web
+      const usedHands = state.webs.map(w => w.hand);
+      const hand: "right" | "left" = usedHands.includes("right") ? "left" : "right";
       state.webs.push({ anchor: grapple, ropeLen: dist, age: 0, hand });
       sfx.webShoot();
       for (let i = 0; i < 4; i++) {
