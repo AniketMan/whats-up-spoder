@@ -1088,10 +1088,21 @@ export default function Home() {
       drawBuilding(ctx, b, groundY, state.camX, state.time);
     }
 
-    // ─── Street ───
+    // ─── Street (scrolls with camera) ───
+    const scrollOffset = state.camX % 60; // repeating tile offset
+
     // Sidewalk
     ctx.fillStyle = "#1a1a25";
     ctx.fillRect(0, groundY, zw, GROUND_Y_OFFSET);
+    // Sidewalk texture (scrolling lines)
+    ctx.strokeStyle = "rgba(255,255,255,0.03)";
+    ctx.lineWidth = 1;
+    for (let sx = -scrollOffset; sx < zw + 60; sx += 30) {
+      ctx.beginPath();
+      ctx.moveTo(sx, groundY + 5);
+      ctx.lineTo(sx, groundY + 18);
+      ctx.stroke();
+    }
     // Curb (multi-pass)
     ctx.fillStyle = "rgba(0,0,0,0.3)";
     ctx.fillRect(0, groundY + 2, zw, 4);
@@ -1102,15 +1113,36 @@ export default function Home() {
     // Road
     ctx.fillStyle = "#111118";
     ctx.fillRect(0, groundY + 20, zw, GROUND_Y_OFFSET - 20);
-    // Dashed center line
+    // Road texture (scrolling asphalt marks)
+    ctx.fillStyle = "rgba(255,255,255,0.015)";
+    for (let rx = -scrollOffset * 1.5; rx < zw + 60; rx += 45) {
+      ctx.fillRect(rx, groundY + 25 + (rx % 7), 12, 1.5);
+      ctx.fillRect(rx + 15, groundY + 40 + (rx % 5), 8, 1);
+    }
+    // Dashed center line (scrolling)
     ctx.strokeStyle = "#ffcc00";
     ctx.lineWidth = 2;
     ctx.setLineDash([18, 12]);
+    ctx.lineDashOffset = -state.camX;
     ctx.beginPath();
     ctx.moveTo(0, groundY + 50);
     ctx.lineTo(zw, groundY + 50);
     ctx.stroke();
     ctx.setLineDash([]);
+    ctx.lineDashOffset = 0;
+    // Manhole covers (scrolling)
+    const manholeOffset = state.camX % 400;
+    for (let mx = -manholeOffset; mx < zw + 400; mx += 400) {
+      ctx.beginPath();
+      ctx.arc(mx + 200, groundY + 55, 6, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(80,80,80,0.5)";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(mx + 197, groundY + 55);
+      ctx.lineTo(mx + 203, groundY + 55);
+      ctx.stroke();
+    }
 
     // Street props
     for (const prop of state.streetProps) {
