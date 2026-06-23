@@ -1,4 +1,19 @@
-import { useEffect, useRef, useCallback, useState } from "react";
+import { useEffect, useRef, useCallback } from "react";
+
+/**
+ * Spider-Man Free-Roam Swing Experience
+ * 
+ * Art Direction: Steve Ditko angular energy + MCU cinematic polish
+ * - Heavy ink outlines, angular architecture, dramatic perspective
+ * - Rich color grading, glow effects, depth layers, smooth motion
+ * - Spider-Verse DNA: comic roots, cinematic execution
+ * 
+ * Gameplay: Sandbox — no death, no score, pure swing joy
+ * Input: Single tap to attach/release (alternating)
+ * Physics: Constraint-based pendulum with momentum preservation
+ * 
+ * Queued for end: Cool name + PS3 Spider-Man font
+ */
 
 // ─── Audio Engine ────────────────────────────────────────────────────────────
 
@@ -13,694 +28,823 @@ class AudioEngine {
     return this.ctx;
   }
 
-  playAttach() {
+  webShoot() {
     const ctx = this.getCtx();
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.type = "sine";
-    osc.frequency.setValueAtTime(800, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(1200, ctx.currentTime + 0.05);
-    gain.gain.setValueAtTime(0.15, ctx.currentTime);
+    osc.frequency.setValueAtTime(200, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(2000, ctx.currentTime + 0.06);
+    osc.frequency.exponentialRampToValueAtTime(800, ctx.currentTime + 0.1);
+    gain.gain.setValueAtTime(0.12, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.12);
+    osc.start(ctx.currentTime);
+    osc.stop(ctx.currentTime + 0.12);
+  }
+
+  webRelease() {
+    const ctx = this.getCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.type = "triangle";
+    osc.frequency.setValueAtTime(1200, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(400, ctx.currentTime + 0.08);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
     gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.1);
     osc.start(ctx.currentTime);
     osc.stop(ctx.currentTime + 0.1);
   }
 
-  playRelease() {
+  whoosh(speed: number) {
     const ctx = this.getCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(1400, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(600, ctx.currentTime + 0.15);
-    gain.gain.setValueAtTime(0.1, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.15);
-    osc.start(ctx.currentTime);
-    osc.stop(ctx.currentTime + 0.15);
-  }
-
-  playDeath() {
-    const ctx = this.getCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.type = "sawtooth";
-    osc.frequency.setValueAtTime(400, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(80, ctx.currentTime + 0.4);
-    gain.gain.setValueAtTime(0.2, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
-    osc.start(ctx.currentTime);
-    osc.stop(ctx.currentTime + 0.4);
-  }
-
-  playWhoosh(speed: number) {
-    const ctx = this.getCtx();
-    // White noise burst proportional to speed
-    const bufferSize = ctx.sampleRate * 0.05;
+    const bufferSize = Math.floor(ctx.sampleRate * 0.04);
     const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < bufferSize; i++) {
-      data[i] = (Math.random() * 2 - 1) * 0.5;
+      data[i] = (Math.random() * 2 - 1);
     }
     const noise = ctx.createBufferSource();
     noise.buffer = buffer;
-    const gain = ctx.createGain();
     const filter = ctx.createBiquadFilter();
-    filter.type = "highpass";
-    filter.frequency.value = 2000 + speed * 2;
+    filter.type = "bandpass";
+    filter.frequency.value = 800 + speed;
+    filter.Q.value = 2;
+    const gain = ctx.createGain();
     noise.connect(filter);
     filter.connect(gain);
     gain.connect(ctx.destination);
-    gain.gain.setValueAtTime(Math.min(speed / 2000, 0.08), ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.05);
+    gain.gain.setValueAtTime(Math.min(speed / 3000, 0.06), ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.04);
     noise.start(ctx.currentTime);
-    noise.stop(ctx.currentTime + 0.05);
+    noise.stop(ctx.currentTime + 0.04);
   }
 }
 
 const audio = new AudioEngine();
 
-/**
- * Midnight Momentum — Physics-based swing game
- * 
- * Design: Geometric minimalism meets kinetic art
- * Physics: Constraint-based pendulum (Jamie Fristrom / Spider-Man 2 approach)
- * Input: Click/tap to attach, release to detach
- * Scoring: Distance traveled
- */
-
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-const GRAVITY = 1800; // px/s^2
-const MAX_ROPE_LENGTH = 300;
-const MIN_ROPE_LENGTH = 80;
-const PLAYER_RADIUS = 8;
-const TRAIL_LENGTH = 40;
-const BUILDING_SCROLL_SPEED = 1; // multiplier relative to player speed
-const ATTACH_POINT_SPACING = 200; // horizontal spacing between grapple points
-const ATTACH_POINT_Y_MIN = 60;
-const ATTACH_POINT_Y_MAX = 200;
-const INITIAL_VELOCITY_X = 200;
+const GRAVITY = 1400;
+const ROPE_MAX = 350;
+const ROPE_MIN = 100;
 
-// Colors from design system
 const COLORS = {
-  bg: "#0a0e27",
-  bgGradient: "#1a0533",
-  player: "#ffffff",
-  trail: "#00e5ff",
-  rope: "rgba(0, 229, 255, 0.6)",
-  ropeGlow: "rgba(0, 229, 255, 0.3)",
-  building: "#151a2e",
-  buildingEdge: "#2a3a5c",
-  window: "#f5a623",
-  score: "#ffffff",
-  gameOver: "#ffffff",
-  particle: "#00e5ff",
+  sky1: "#0d1b3e",
+  sky2: "#1a0a2e",
+  sky3: "#2d1b69",
+  building: "#0a0a1a",
+  buildingMid: "#12122a",
+  buildingFar: "#1a1a3a",
+  outline: "#ffffff",
+  outlineGlow: "rgba(255, 255, 255, 0.3)",
+  web: "#ffffff",
+  webGlow: "rgba(180, 220, 255, 0.6)",
+  windowWarm: "#ffaa33",
+  windowCool: "#66ccff",
+  windowPink: "#ff66aa",
+  spidey: "#cc0000",
+  spideyDark: "#8b0000",
+  spideyBlue: "#1a3a8a",
+  spideyBlueDark: "#0a1a4a",
+  grappleNode: "#66ccff",
+  grappleGlow: "rgba(102, 204, 255, 0.4)",
+  trail: "rgba(200, 230, 255, 0.3)",
+  halftone: "rgba(255, 255, 255, 0.03)",
+  lensFlare: "rgba(255, 200, 100, 0.15)",
 };
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
-interface Vec2 {
-  x: number;
-  y: number;
-}
-
-interface TrailPoint {
-  x: number;
-  y: number;
-  age: number;
-}
-
-interface Particle {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  life: number;
-  maxLife: number;
-  size: number;
-}
+interface Vec2 { x: number; y: number; }
 
 interface Building {
   x: number;
   width: number;
   height: number;
-  windows: { rx: number; ry: number }[]; // relative positions
   layer: number; // 0=far, 1=mid, 2=near
+  style: number; // 0-3 different architectural styles
+  windows: { rx: number; ry: number; color: number }[];
+  hasWaterTower: boolean;
+  hasAntenna: boolean;
 }
 
-interface AttachPoint {
-  x: number; // world x
-  y: number; // screen y (fixed)
+interface GrapplePoint {
+  x: number;
+  y: number;
+  onBuilding: boolean;
+}
+
+interface TrailPoint {
+  x: number;
+  y: number;
+  alpha: number;
+}
+
+interface Particle {
+  x: number; y: number;
+  vx: number; vy: number;
+  life: number;
+  color: string;
+  size: number;
 }
 
 interface GameState {
   player: Vec2;
   velocity: Vec2;
-  attached: boolean;
-  tetherPoint: Vec2 | null;
-  ropeLength: number;
+  swinging: boolean;
+  anchor: Vec2 | null;
+  ropeLen: number;
   trail: TrailPoint[];
   particles: Particle[];
-  score: number;
-  bestScore: number;
-  gameOver: boolean;
-  started: boolean;
   cameraX: number;
-  attachPoints: AttachPoint[];
+  cameraY: number;
   buildings: Building[];
-  speed: number;
+  grapplePoints: GrapplePoint[];
+  tapState: "ready" | "attached"; // alternating tap model
+  worldGenX: number;
+  time: number;
 }
 
-// ─── Utility Functions ───────────────────────────────────────────────────────
+// ─── Helpers ─────────────────────────────────────────────────────────────────
 
-function vecLength(v: Vec2): number {
+function vecLen(v: Vec2): number {
   return Math.sqrt(v.x * v.x + v.y * v.y);
 }
 
-function vecNormalize(v: Vec2): Vec2 {
-  const len = vecLength(v);
-  if (len === 0) return { x: 0, y: 0 };
-  return { x: v.x / len, y: v.y / len };
-}
-
-function vecSub(a: Vec2, b: Vec2): Vec2 {
-  return { x: a.x - b.x, y: a.y - b.y };
-}
-
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
-}
-
-// Seeded random for deterministic building generation
-function seededRandom(seed: number): () => number {
-  let s = seed;
+function seeded(seed: number): () => number {
+  let s = seed | 0;
   return () => {
-    s = (s * 1664525 + 1013904223) & 0xffffffff;
-    return (s >>> 0) / 0xffffffff;
+    s = (s * 1664525 + 1013904223) | 0;
+    return (s >>> 0) / 4294967296;
   };
 }
 
-// ─── Game Component ──────────────────────────────────────────────────────────
+// ─── Component ───────────────────────────────────────────────────────────────
 
 export default function Home() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const gameStateRef = useRef<GameState | null>(null);
-  const animFrameRef = useRef<number>(0);
-  const lastTimeRef = useRef<number>(0);
-  const mouseDownRef = useRef<boolean>(false);
-  const [gameOver, setGameOver] = useState(false);
-  const [score, setScore] = useState(0);
-  const [bestScore, setBestScore] = useState(0);
-  const [started, setStarted] = useState(false);
+  const stateRef = useRef<GameState | null>(null);
+  const rafRef = useRef<number>(0);
+  const lastTRef = useRef<number>(0);
 
-  // Load best score from localStorage
-  useEffect(() => {
-    const saved = localStorage.getItem("swing-best");
-    if (saved) setBestScore(parseInt(saved, 10));
-  }, []);
-
-  // Generate buildings for a given x range
-  const generateBuildings = useCallback((startX: number, endX: number, existing: Building[]): Building[] => {
-    const rand = seededRandom(Math.floor(startX / 100));
-    const buildings = [...existing];
+  const generateCity = useCallback((startX: number, endX: number, existing: { buildings: Building[]; grapplePoints: GrapplePoint[] }) => {
+    const rand = seeded(Math.floor(startX / 50));
+    const buildings = [...existing.buildings];
+    const grapplePoints = [...existing.grapplePoints];
     let x = startX;
 
     while (x < endX) {
-      const width = 40 + rand() * 80;
-      const layer = Math.floor(rand() * 3);
-      const heightMultiplier = layer === 0 ? 0.3 : layer === 1 ? 0.6 : 1;
-      const height = (100 + rand() * 300) * heightMultiplier;
-      const windowCount = Math.floor((width * height) / 3000);
-      const windows: { rx: number; ry: number }[] = [];
+      const layer = rand() < 0.3 ? 0 : rand() < 0.6 ? 1 : 2;
+      const baseWidth = layer === 0 ? 60 + rand() * 40 : layer === 1 ? 80 + rand() * 60 : 100 + rand() * 80;
+      const baseHeight = layer === 0 ? 150 + rand() * 100 : layer === 1 ? 250 + rand() * 200 : 350 + rand() * 300;
+      const style = Math.floor(rand() * 4);
+      const windowCount = Math.floor((baseWidth * baseHeight) / 2000);
+      const windows: { rx: number; ry: number; color: number }[] = [];
       for (let i = 0; i < windowCount; i++) {
-        windows.push({ rx: rand(), ry: rand() });
+        windows.push({
+          rx: 0.05 + rand() * 0.9,
+          ry: 0.05 + rand() * 0.9,
+          color: rand() < 0.5 ? 0 : rand() < 0.7 ? 1 : 2,
+        });
       }
-      buildings.push({ x, width, height, windows, layer });
-      x += width + 10 + rand() * 30;
+
+      const building: Building = {
+        x,
+        width: baseWidth,
+        height: baseHeight,
+        layer,
+        style,
+        windows,
+        hasWaterTower: layer === 2 && rand() < 0.3,
+        hasAntenna: layer >= 1 && rand() < 0.2,
+      };
+      buildings.push(building);
+
+      // Add grapple points on building edges and rooftops
+      if (layer >= 1) {
+        // Rooftop corners
+        grapplePoints.push({ x: x + 10, y: baseHeight - 10, onBuilding: true });
+        grapplePoints.push({ x: x + baseWidth - 10, y: baseHeight - 10, onBuilding: true });
+        // Mid-height ledge
+        if (baseHeight > 300) {
+          grapplePoints.push({ x: x + baseWidth / 2, y: baseHeight * 0.6, onBuilding: true });
+        }
+      }
+      if (layer === 2) {
+        // Extra points for tall buildings
+        grapplePoints.push({ x: x + baseWidth / 2, y: baseHeight + 20, onBuilding: true });
+      }
+
+      const gap = 20 + rand() * 40;
+      x += baseWidth + gap;
     }
 
-    return buildings;
-  }, []);
-
-  // Generate attach points for a given x range
-  const generateAttachPoints = useCallback((startX: number, endX: number, existing: AttachPoint[]): AttachPoint[] => {
-    const points = [...existing];
-    const rand = seededRandom(Math.floor(startX / ATTACH_POINT_SPACING));
-    let x = startX;
-
-    while (x < endX) {
-      const y = ATTACH_POINT_Y_MIN + rand() * (ATTACH_POINT_Y_MAX - ATTACH_POINT_Y_MIN);
-      points.push({ x, y });
-      x += ATTACH_POINT_SPACING * (0.7 + rand() * 0.6);
+    // Add floating grapple points between buildings (sky anchors)
+    for (let gx = startX; gx < endX; gx += 120 + Math.random() * 80) {
+      const gy = 400 + Math.random() * 300;
+      grapplePoints.push({ x: gx, y: gy, onBuilding: false });
     }
 
-    return points;
+    return { buildings, grapplePoints };
   }, []);
 
-  // Initialize game state
-  const initGame = useCallback(() => {
+  const initState = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const buildings = generateBuildings(-500, canvas.width + 1000, []);
-    const attachPoints = generateAttachPoints(100, canvas.width + 2000, []);
+    const city = generateCity(-500, 3000, { buildings: [], grapplePoints: [] });
 
     const state: GameState = {
-      player: { x: 150, y: canvas.height * 0.4 },
-      velocity: { x: INITIAL_VELOCITY_X, y: 0 },
-      attached: false,
-      tetherPoint: null,
-      ropeLength: 0,
+      player: { x: 300, y: canvas.height * 0.4 },
+      velocity: { x: 300, y: 0 },
+      swinging: false,
+      anchor: null,
+      ropeLen: 0,
       trail: [],
       particles: [],
-      score: 0,
-      bestScore: parseInt(localStorage.getItem("swing-best") || "0", 10),
-      gameOver: false,
-      started: false,
       cameraX: 0,
-      attachPoints,
-      buildings,
-      speed: 1,
+      cameraY: 0,
+      buildings: city.buildings,
+      grapplePoints: city.grapplePoints,
+      tapState: "ready",
+      worldGenX: 3000,
+      time: 0,
     };
 
-    gameStateRef.current = state;
-    setGameOver(false);
-    setScore(0);
-    setStarted(false);
-  }, [generateBuildings, generateAttachPoints]);
+    // Auto-attach to first available point so player starts swinging
+    const firstPoint = city.grapplePoints.find(p => p.x > 250 && p.y > state.player.y);
+    if (firstPoint) {
+      state.swinging = true;
+      state.anchor = { x: firstPoint.x, y: canvas.height - firstPoint.y };
+      const dx = state.player.x - state.anchor.x;
+      const dy = state.player.y - state.anchor.y;
+      state.ropeLen = Math.sqrt(dx * dx + dy * dy);
+      state.tapState = "attached";
+    }
 
-  // Find nearest attach point above player
-  const findNearestAttachPoint = useCallback((state: GameState): AttachPoint | null => {
-    let nearest: AttachPoint | null = null;
-    let nearestDist = Infinity;
+    stateRef.current = state;
+  }, [generateCity]);
 
-    const playerScreenX = state.player.x - state.cameraX;
+  const findBestGrapple = useCallback((state: GameState, canvas: HTMLCanvasElement): GrapplePoint | null => {
+    let best: GrapplePoint | null = null;
+    let bestScore = -Infinity;
 
-    for (const point of state.attachPoints) {
-      const screenX = point.x - state.cameraX;
-      // Only consider points that are above and roughly ahead
-      if (screenX < playerScreenX - 50 || screenX > playerScreenX + 350) continue;
-      if (point.y > state.player.y) continue; // must be above
+    const groundY = canvas.height;
 
-      const dx = point.x - state.player.x;
-      const dy = point.y - state.player.y;
+    for (const gp of state.grapplePoints) {
+      const worldY = groundY - gp.y;
+      // Must be above player
+      if (worldY >= state.player.y) continue;
+
+      const dx = gp.x - state.player.x;
+      const dy = worldY - state.player.y;
       const dist = Math.sqrt(dx * dx + dy * dy);
 
-      if (dist < nearestDist && dist < MAX_ROPE_LENGTH && dist > MIN_ROPE_LENGTH) {
-        nearestDist = dist;
-        nearest = point;
+      // Must be within rope range
+      if (dist > ROPE_MAX || dist < ROPE_MIN) continue;
+
+      // Prefer points ahead and above
+      const aheadBonus = dx > 0 ? 50 : 0;
+      const distPenalty = dist * 0.5;
+      const aboveBonus = Math.abs(dy) * 0.3;
+      const score = aheadBonus + aboveBonus - distPenalty;
+
+      if (score > bestScore) {
+        bestScore = score;
+        best = gp;
       }
     }
 
-    return nearest;
+    return best;
   }, []);
 
-  // Spawn particles at position
-  const spawnParticles = useCallback((state: GameState, x: number, y: number, count: number) => {
-    for (let i = 0; i < count; i++) {
+  const spawnWebParticles = useCallback((state: GameState, x: number, y: number) => {
+    for (let i = 0; i < 6; i++) {
       const angle = Math.random() * Math.PI * 2;
-      const speed = 50 + Math.random() * 200;
+      const spd = 80 + Math.random() * 150;
       state.particles.push({
-        x,
-        y,
-        vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed,
+        x, y,
+        vx: Math.cos(angle) * spd,
+        vy: Math.sin(angle) * spd,
         life: 1,
-        maxLife: 0.5 + Math.random() * 0.5,
-        size: 2 + Math.random() * 4,
+        color: COLORS.webGlow,
+        size: 2 + Math.random() * 3,
       });
     }
   }, []);
 
-  // Physics update
   const update = useCallback((dt: number) => {
-    const state = gameStateRef.current;
-    if (!state || state.gameOver || !state.started) return;
+    const state = stateRef.current;
+    const canvas = canvasRef.current;
+    if (!state || !canvas) return;
 
-    // Cap dt to prevent spiral of death
     dt = Math.min(dt, 0.033);
+    state.time += dt;
 
-    // Apply gravity
+    const groundY = canvas.height;
+
+    // Gravity
     state.velocity.y += GRAVITY * dt;
 
-    // Apply constraint if attached
-    if (state.attached && state.tetherPoint) {
-      // Euler integration
-      let testX = state.player.x + state.velocity.x * dt;
-      let testY = state.player.y + state.velocity.y * dt;
+    if (state.swinging && state.anchor) {
+      // Integrate position
+      let nx = state.player.x + state.velocity.x * dt;
+      let ny = state.player.y + state.velocity.y * dt;
 
-      // Constraint: if distance > ropeLength, snap back
-      const dx = testX - state.tetherPoint.x;
-      const dy = testY - state.tetherPoint.y;
+      // Rope constraint
+      const dx = nx - state.anchor.x;
+      const dy = ny - state.anchor.y;
       const dist = Math.sqrt(dx * dx + dy * dy);
 
-      if (dist > state.ropeLength) {
-        // Normalize and constrain
-        const nx = dx / dist;
-        const ny = dy / dist;
-        testX = state.tetherPoint.x + nx * state.ropeLength;
-        testY = state.tetherPoint.y + ny * state.ropeLength;
+      if (dist > state.ropeLen) {
+        const ratio = state.ropeLen / dist;
+        nx = state.anchor.x + dx * ratio;
+        ny = state.anchor.y + dy * ratio;
 
-        // Update velocity to be tangent to the constraint circle
-        state.velocity.x = (testX - state.player.x) / dt;
-        state.velocity.y = (testY - state.player.y) / dt;
+        // Tangent velocity (preserve momentum along arc)
+        state.velocity.x = (nx - state.player.x) / dt;
+        state.velocity.y = (ny - state.player.y) / dt;
       }
 
-      state.player.x = testX;
-      state.player.y = testY;
+      state.player.x = nx;
+      state.player.y = ny;
+
+      // Rope shortening for dynamic feel (reel in slightly)
+      if (state.ropeLen > ROPE_MIN + 50) {
+        state.ropeLen -= 30 * dt;
+      }
     } else {
       // Free flight
       state.player.x += state.velocity.x * dt;
       state.player.y += state.velocity.y * dt;
     }
 
-    // Update camera to follow player
-    const canvas = canvasRef.current;
-    if (canvas) {
-      state.cameraX = state.player.x - canvas.width * 0.3;
+    // Floor bounce (no death — just bounce back up)
+    if (state.player.y > groundY - 40) {
+      state.player.y = groundY - 40;
+      state.velocity.y = -Math.abs(state.velocity.y) * 0.6;
+      state.velocity.x *= 0.9;
+      // Auto-detach on ground hit
+      if (state.swinging) {
+        state.swinging = false;
+        state.anchor = null;
+        state.tapState = "ready";
+      }
     }
 
-    // Update score (distance in meters)
-    state.score = Math.max(state.score, Math.floor(state.player.x / 50));
-    setScore(state.score);
-
-    // Speed ramp
-    state.speed = 1 + state.score / 500;
-
-    // Update trail
-    state.trail.unshift({ x: state.player.x, y: state.player.y, age: 0 });
-    if (state.trail.length > TRAIL_LENGTH) state.trail.pop();
-    for (const point of state.trail) {
-      point.age += dt;
+    // Ceiling soft limit
+    if (state.player.y < 30) {
+      state.player.y = 30;
+      state.velocity.y = Math.abs(state.velocity.y) * 0.3;
     }
 
-    // Update particles
+    // Minimum forward velocity (keep the experience moving)
+    if (state.velocity.x < 150) {
+      state.velocity.x += 200 * dt;
+    }
+
+    // Camera follows player smoothly
+    const targetCamX = state.player.x - canvas.width * 0.3;
+    const targetCamY = Math.max(0, state.player.y - canvas.height * 0.5);
+    state.cameraX += (targetCamX - state.cameraX) * 3 * dt;
+    state.cameraY += (targetCamY - state.cameraY) * 2 * dt;
+
+    // Trail
+    state.trail.unshift({ x: state.player.x, y: state.player.y, alpha: 1 });
+    if (state.trail.length > 30) state.trail.pop();
+    for (const t of state.trail) t.alpha -= dt * 3;
+    state.trail = state.trail.filter(t => t.alpha > 0);
+
+    // Particles
     for (let i = state.particles.length - 1; i >= 0; i--) {
       const p = state.particles[i];
       p.x += p.vx * dt;
       p.y += p.vy * dt;
-      p.vy += 400 * dt; // particle gravity
-      p.life -= dt / p.maxLife;
-      if (p.life <= 0) {
-        state.particles.splice(i, 1);
-      }
+      p.vy += 300 * dt;
+      p.life -= dt * 2.5;
+      if (p.life <= 0) state.particles.splice(i, 1);
     }
 
-    // Generate more attach points and buildings as needed
-    const furthestPoint = state.attachPoints.length > 0
-      ? state.attachPoints[state.attachPoints.length - 1].x
-      : 0;
-    if (state.player.x + 2000 > furthestPoint) {
-      state.attachPoints = generateAttachPoints(furthestPoint, furthestPoint + 2000, state.attachPoints);
+    // World generation
+    if (state.player.x + 2000 > state.worldGenX) {
+      const newCity = generateCity(state.worldGenX, state.worldGenX + 2000, {
+        buildings: state.buildings,
+        grapplePoints: state.grapplePoints,
+      });
+      state.buildings = newCity.buildings;
+      state.grapplePoints = newCity.grapplePoints;
+      state.worldGenX += 2000;
     }
 
-    const furthestBuilding = state.buildings.length > 0
-      ? state.buildings[state.buildings.length - 1].x
-      : 0;
-    if (state.cameraX + 3000 > furthestBuilding) {
-      state.buildings = generateBuildings(furthestBuilding, furthestBuilding + 2000, state.buildings);
+    // Cull behind camera
+    state.buildings = state.buildings.filter(b => b.x + b.width > state.cameraX - 300);
+    state.grapplePoints = state.grapplePoints.filter(p => p.x > state.cameraX - 300);
+
+    // Whoosh at speed
+    const speed = vecLen(state.velocity);
+    if (speed > 500 && Math.random() < 0.03) {
+      audio.whoosh(speed);
+    }
+  }, [generateCity]);
+
+  const drawSpidey = useCallback((ctx: CanvasRenderingContext2D, x: number, y: number, vx: number, vy: number, swinging: boolean) => {
+    const angle = Math.atan2(vy, vx);
+    const speed = Math.sqrt(vx * vx + vy * vy);
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle * 0.3); // Subtle body rotation toward velocity
+
+    // Body silhouette — angular Ditko-inspired pose
+    const armSpread = swinging ? 0.8 : 0.4;
+    const legSpread = swinging ? 0.6 : 0.3;
+    const bodyScale = 1.2;
+
+    ctx.scale(bodyScale, bodyScale);
+
+    // Speed glow
+    if (speed > 300) {
+      const glowSize = 15 + (speed / 100);
+      const glow = ctx.createRadialGradient(0, 0, 5, 0, 0, glowSize);
+      glow.addColorStop(0, "rgba(200, 50, 50, 0.3)");
+      glow.addColorStop(1, "rgba(200, 50, 50, 0)");
+      ctx.beginPath();
+      ctx.arc(0, 0, glowSize, 0, Math.PI * 2);
+      ctx.fillStyle = glow;
+      ctx.fill();
     }
 
-    // Cull old attach points and buildings
-    state.attachPoints = state.attachPoints.filter(p => p.x > state.cameraX - 500);
-    state.buildings = state.buildings.filter(b => b.x + b.width > state.cameraX - 500);
+    // Torso
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 6, 10, 0, 0, Math.PI * 2);
+    ctx.fillStyle = COLORS.spidey;
+    ctx.fill();
+    ctx.strokeStyle = COLORS.outline;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
 
-    // Check death (fell below screen)
-    if (canvas && state.player.y > canvas.height + 50) {
-      state.gameOver = true;
-      setGameOver(true);
-      audio.playDeath();
-      if (state.score > state.bestScore) {
-        state.bestScore = state.score;
-        setBestScore(state.score);
-        localStorage.setItem("swing-best", state.score.toString());
-      }
+    // Head
+    ctx.beginPath();
+    ctx.ellipse(0, -13, 5, 5.5, 0, 0, Math.PI * 2);
+    ctx.fillStyle = COLORS.spidey;
+    ctx.fill();
+    ctx.stroke();
+
+    // Eyes (Ditko large angular white eyes)
+    ctx.beginPath();
+    ctx.moveTo(-3, -14);
+    ctx.lineTo(-1, -16);
+    ctx.lineTo(0, -14);
+    ctx.lineTo(-1, -12);
+    ctx.closePath();
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(1, -14);
+    ctx.lineTo(3, -16);
+    ctx.lineTo(4, -14);
+    ctx.lineTo(3, -12);
+    ctx.closePath();
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+
+    // Arms
+    ctx.beginPath();
+    ctx.moveTo(-3, -5);
+    ctx.lineTo(-12 * armSpread, -15 * armSpread);
+    ctx.lineTo(-15 * armSpread, -12 * armSpread);
+    ctx.strokeStyle = COLORS.spideyBlue;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.strokeStyle = COLORS.outline;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(3, -5);
+    ctx.lineTo(12 * armSpread, -8 * armSpread);
+    ctx.lineTo(16 * armSpread, -5 * armSpread);
+    ctx.strokeStyle = COLORS.spideyBlue;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.strokeStyle = COLORS.outline;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Legs
+    ctx.beginPath();
+    ctx.moveTo(-2, 8);
+    ctx.lineTo(-6 * legSpread, 18);
+    ctx.lineTo(-5 * legSpread, 22);
+    ctx.strokeStyle = COLORS.spideyBlue;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.strokeStyle = COLORS.outline;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(2, 8);
+    ctx.lineTo(8 * legSpread, 16);
+    ctx.lineTo(9 * legSpread, 20);
+    ctx.strokeStyle = COLORS.spideyBlue;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.strokeStyle = COLORS.outline;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Web pattern on torso (Ditko signature)
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.4)";
+    ctx.lineWidth = 0.5;
+    for (let i = -8; i <= 8; i += 4) {
+      ctx.beginPath();
+      ctx.moveTo(-6, i);
+      ctx.lineTo(6, i);
+      ctx.stroke();
     }
 
-    // Periodic whoosh sound at high speed
-    const speed = vecLength(state.velocity);
-    if (speed > 600 && Math.random() < 0.05) {
-      audio.playWhoosh(speed);
-    }
-  }, [generateAttachPoints, generateBuildings]);
+    ctx.restore();
+  }, []);
 
-  // Render
   const render = useCallback(() => {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext("2d");
-    const state = gameStateRef.current;
+    const state = stateRef.current;
     if (!canvas || !ctx || !state) return;
 
     const w = canvas.width;
     const h = canvas.height;
 
-    // Background gradient
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
-    bgGrad.addColorStop(0, COLORS.bg);
-    bgGrad.addColorStop(1, COLORS.bgGradient);
-    ctx.fillStyle = bgGrad;
+    // Sky gradient — deep cinematic
+    const sky = ctx.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, COLORS.sky1);
+    sky.addColorStop(0.5, COLORS.sky2);
+    sky.addColorStop(1, COLORS.sky3);
+    ctx.fillStyle = sky;
     ctx.fillRect(0, 0, w, h);
 
-    // Draw buildings (sorted by layer for depth)
-    const sortedBuildings = [...state.buildings].sort((a, b) => a.layer - b.layer);
-    for (const building of sortedBuildings) {
-      const parallax = building.layer === 0 ? 0.2 : building.layer === 1 ? 0.5 : 0.8;
-      const screenX = building.x - state.cameraX * parallax;
+    // Halftone overlay (Ditko texture)
+    ctx.globalAlpha = 0.04;
+    for (let hx = 0; hx < w; hx += 8) {
+      for (let hy = 0; hy < h; hy += 8) {
+        if ((hx + hy) % 16 === 0) {
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(hx, hy, 2, 2);
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
 
-      // Skip if off screen
-      if (screenX + building.width < -50 || screenX > w + 50) continue;
+    // Stars
+    const starSeed = seeded(42);
+    ctx.fillStyle = "#ffffff";
+    for (let i = 0; i < 80; i++) {
+      const sx = (starSeed() * w * 3 - state.cameraX * 0.02) % w;
+      const sy = starSeed() * h * 0.5;
+      const ss = 0.5 + starSeed() * 1.5;
+      ctx.globalAlpha = 0.3 + Math.sin(state.time * 2 + i) * 0.2;
+      ctx.fillRect(sx, sy, ss, ss);
+    }
+    ctx.globalAlpha = 1;
 
-      const buildingY = h - building.height;
-      const alpha = building.layer === 0 ? 0.3 : building.layer === 1 ? 0.6 : 1;
+    // Buildings sorted by layer (far to near)
+    const sorted = [...state.buildings].sort((a, b) => a.layer - b.layer);
+
+    for (const b of sorted) {
+      const parallax = b.layer === 0 ? 0.15 : b.layer === 1 ? 0.5 : 0.85;
+      const sx = b.x - state.cameraX * parallax;
+      if (sx + b.width < -50 || sx > w + 50) continue;
+
+      const by = h - b.height;
+      const alpha = b.layer === 0 ? 0.4 : b.layer === 1 ? 0.7 : 1;
+      const fillColor = b.layer === 0 ? COLORS.buildingFar : b.layer === 1 ? COLORS.buildingMid : COLORS.building;
+
+      ctx.globalAlpha = alpha;
 
       // Building body
-      ctx.globalAlpha = alpha;
-      ctx.fillStyle = COLORS.building;
-      ctx.fillRect(screenX, buildingY, building.width, building.height);
+      ctx.fillStyle = fillColor;
+      ctx.fillRect(sx, by, b.width, b.height);
 
-      // Edge highlight
-      ctx.strokeStyle = COLORS.buildingEdge;
-      ctx.lineWidth = 1;
-      ctx.strokeRect(screenX, buildingY, building.width, building.height);
-
-      // Windows
-      for (const win of building.windows) {
-        const wx = screenX + win.rx * (building.width - 6) + 3;
-        const wy = buildingY + win.ry * (building.height - 10) + 5;
-        ctx.fillStyle = COLORS.window;
-        ctx.globalAlpha = alpha * (0.4 + Math.random() * 0.1); // slight flicker
-        ctx.fillRect(wx, wy, 3, 3);
+      // Angular Ditko outline (thick white edge)
+      if (b.layer >= 1) {
+        ctx.strokeStyle = COLORS.outlineGlow;
+        ctx.lineWidth = b.layer === 2 ? 2 : 1;
+        ctx.strokeRect(sx, by, b.width, b.height);
       }
+
+      // Windows — warm/cool/pink mix
+      for (const win of b.windows) {
+        const wx = sx + win.rx * (b.width - 8) + 4;
+        const wy = by + win.ry * (b.height - 12) + 6;
+        const wColor = win.color === 0 ? COLORS.windowWarm : win.color === 1 ? COLORS.windowCool : COLORS.windowPink;
+        const flicker = 0.5 + Math.sin(state.time * 3 + win.rx * 10 + win.ry * 7) * 0.2;
+        ctx.globalAlpha = alpha * flicker;
+        ctx.fillStyle = wColor;
+        ctx.fillRect(wx, wy, 3, 4);
+
+        // Window glow
+        if (b.layer === 2 && Math.random() < 0.01) {
+          ctx.globalAlpha = 0.1;
+          ctx.fillRect(wx - 2, wy - 2, 7, 8);
+        }
+      }
+
+      // Water tower
+      if (b.hasWaterTower) {
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = "#2a1a0a";
+        ctx.fillRect(sx + b.width * 0.3, by - 25, b.width * 0.4, 20);
+        ctx.fillRect(sx + b.width * 0.35, by - 35, 3, 12);
+        ctx.fillRect(sx + b.width * 0.6, by - 35, 3, 12);
+        ctx.strokeStyle = COLORS.outlineGlow;
+        ctx.lineWidth = 0.5;
+        ctx.strokeRect(sx + b.width * 0.3, by - 25, b.width * 0.4, 20);
+      }
+
+      // Antenna
+      if (b.hasAntenna) {
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = COLORS.outline;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(sx + b.width / 2, by);
+        ctx.lineTo(sx + b.width / 2, by - 30);
+        ctx.stroke();
+        // Blinking light
+        if (Math.sin(state.time * 4) > 0.5) {
+          ctx.fillStyle = "#ff3333";
+          ctx.beginPath();
+          ctx.arc(sx + b.width / 2, by - 30, 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // Grapple points (visible glowing nodes)
+    for (const gp of state.grapplePoints) {
+      const parallax = 0.85;
+      const gpx = gp.x - state.cameraX * parallax;
+      const gpy = h - gp.y;
+      if (gpx < -20 || gpx > w + 20) continue;
+
+      const pulse = 0.6 + Math.sin(state.time * 4 + gp.x * 0.01) * 0.4;
+
+      // Outer glow
+      ctx.beginPath();
+      ctx.arc(gpx, gpy, 8 * pulse, 0, Math.PI * 2);
+      ctx.fillStyle = COLORS.grappleGlow;
+      ctx.fill();
+
+      // Core
+      ctx.beginPath();
+      ctx.arc(gpx, gpy, 3, 0, Math.PI * 2);
+      ctx.fillStyle = COLORS.grappleNode;
+      ctx.globalAlpha = 0.7 + pulse * 0.3;
+      ctx.fill();
       ctx.globalAlpha = 1;
     }
 
-    // Draw trail
+    // Trail
     for (let i = 1; i < state.trail.length; i++) {
-      const point = state.trail[i];
+      const t = state.trail[i];
       const prev = state.trail[i - 1];
-      const alpha = 1 - i / state.trail.length;
-      const screenX = point.x - state.cameraX;
-      const prevScreenX = prev.x - state.cameraX;
-
+      const tx = t.x - state.cameraX * 0.85;
+      const px = prev.x - state.cameraX * 0.85;
       ctx.beginPath();
-      ctx.moveTo(prevScreenX, prev.y);
-      ctx.lineTo(screenX, point.y);
+      ctx.moveTo(px, prev.y);
+      ctx.lineTo(tx, t.y);
       ctx.strokeStyle = COLORS.trail;
-      ctx.globalAlpha = alpha * 0.6;
-      ctx.lineWidth = 3 * (1 - i / state.trail.length);
+      ctx.globalAlpha = t.alpha * 0.5;
+      ctx.lineWidth = 2 * t.alpha;
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
 
-    // Draw rope
-    if (state.attached && state.tetherPoint) {
-      const playerScreenX = state.player.x - state.cameraX;
-      const tetherScreenX = state.tetherPoint.x - state.cameraX;
+    // Web line
+    if (state.swinging && state.anchor) {
+      const px = state.player.x - state.cameraX * 0.85;
+      const ax = state.anchor.x - state.cameraX * 0.85;
 
-      // Rope glow
+      // Web glow
       ctx.beginPath();
-      ctx.moveTo(playerScreenX, state.player.y);
-      ctx.lineTo(tetherScreenX, state.tetherPoint.y);
-      ctx.strokeStyle = COLORS.ropeGlow;
-      ctx.lineWidth = 4;
+      ctx.moveTo(px, state.player.y);
+      ctx.lineTo(ax, state.anchor.y);
+      ctx.strokeStyle = COLORS.webGlow;
+      ctx.lineWidth = 3;
       ctx.stroke();
 
-      // Rope core
+      // Web line
       ctx.beginPath();
-      ctx.moveTo(playerScreenX, state.player.y);
-      ctx.lineTo(tetherScreenX, state.tetherPoint.y);
-      ctx.strokeStyle = COLORS.rope;
-      ctx.lineWidth = 2;
+      ctx.moveTo(px, state.player.y);
+      ctx.lineTo(ax, state.anchor.y);
+      ctx.strokeStyle = COLORS.web;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 4]);
       ctx.stroke();
+      ctx.setLineDash([]);
 
-      // Tether point indicator
+      // Anchor point burst
       ctx.beginPath();
-      ctx.arc(tetherScreenX, state.tetherPoint.y, 4, 0, Math.PI * 2);
-      ctx.fillStyle = COLORS.trail;
+      ctx.arc(ax, state.anchor.y, 4, 0, Math.PI * 2);
+      ctx.fillStyle = COLORS.web;
       ctx.fill();
     }
 
-    // Draw player
-    const playerScreenX = state.player.x - state.cameraX;
-    const speed = vecLength(state.velocity);
-    const glowRadius = PLAYER_RADIUS + Math.min(speed / 100, 12);
+    // Player (Spider-Man)
+    const playerScreenX = state.player.x - state.cameraX * 0.85;
+    drawSpidey(ctx, playerScreenX, state.player.y, state.velocity.x, state.velocity.y, state.swinging);
 
-    // Speed glow
-    const glowGrad = ctx.createRadialGradient(
-      playerScreenX, state.player.y, PLAYER_RADIUS,
-      playerScreenX, state.player.y, glowRadius
-    );
-    glowGrad.addColorStop(0, "rgba(0, 229, 255, 0.4)");
-    glowGrad.addColorStop(1, "rgba(0, 229, 255, 0)");
-    ctx.beginPath();
-    ctx.arc(playerScreenX, state.player.y, glowRadius, 0, Math.PI * 2);
-    ctx.fillStyle = glowGrad;
-    ctx.fill();
-
-    // Player core
-    ctx.beginPath();
-    ctx.arc(playerScreenX, state.player.y, PLAYER_RADIUS, 0, Math.PI * 2);
-    ctx.fillStyle = COLORS.player;
-    ctx.shadowColor = COLORS.trail;
-    ctx.shadowBlur = 10;
-    ctx.fill();
-    ctx.shadowBlur = 0;
-
-    // Draw particles
+    // Particles
     for (const p of state.particles) {
-      const px = p.x - state.cameraX;
+      const ppx = p.x - state.cameraX * 0.85;
       ctx.beginPath();
-      ctx.arc(px, p.y, p.size * p.life, 0, Math.PI * 2);
-      ctx.fillStyle = COLORS.particle;
+      ctx.arc(ppx, p.y, p.size * p.life, 0, Math.PI * 2);
+      ctx.fillStyle = p.color;
       ctx.globalAlpha = p.life;
       ctx.fill();
     }
     ctx.globalAlpha = 1;
 
-    // UI: Score
-    ctx.font = "bold 24px 'JetBrains Mono', 'Space Mono', monospace";
-    ctx.fillStyle = COLORS.score;
-    ctx.globalAlpha = 0.9;
-    ctx.fillText(`${state.score}m`, 24, 40);
-    ctx.globalAlpha = 1;
-
-    // Start screen
-    if (!state.started) {
-      ctx.fillStyle = "rgba(10, 14, 39, 0.7)";
+    // Lens flare when moving fast (MCU cinematic touch)
+    const speed = vecLen(state.velocity);
+    if (speed > 400) {
+      const flareAlpha = Math.min((speed - 400) / 1000, 0.2);
+      const flareGrad = ctx.createRadialGradient(w * 0.7, h * 0.2, 0, w * 0.7, h * 0.2, 200);
+      flareGrad.addColorStop(0, `rgba(255, 200, 100, ${flareAlpha})`);
+      flareGrad.addColorStop(1, "rgba(255, 200, 100, 0)");
+      ctx.fillStyle = flareGrad;
       ctx.fillRect(0, 0, w, h);
-
-      ctx.font = "bold 48px 'Outfit', 'Syne', sans-serif";
-      ctx.fillStyle = COLORS.gameOver;
-      ctx.textAlign = "center";
-      ctx.fillText("MIDNIGHT", w / 2, h / 2 - 40);
-      ctx.fillText("MOMENTUM", w / 2, h / 2 + 10);
-
-      ctx.font = "16px 'JetBrains Mono', monospace";
-      ctx.fillStyle = COLORS.trail;
-      ctx.fillText("Click to swing. Release to fly.", w / 2, h / 2 + 60);
-      ctx.textAlign = "left";
     }
 
-    // Game over screen
-    if (state.gameOver) {
-      ctx.fillStyle = "rgba(10, 14, 39, 0.8)";
-      ctx.fillRect(0, 0, w, h);
+    // Vignette (cinematic framing)
+    const vignette = ctx.createRadialGradient(w / 2, h / 2, h * 0.3, w / 2, h / 2, h * 0.9);
+    vignette.addColorStop(0, "rgba(0,0,0,0)");
+    vignette.addColorStop(1, "rgba(0,0,0,0.4)");
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, w, h);
 
-      ctx.font = "bold 36px 'Outfit', 'Syne', sans-serif";
-      ctx.fillStyle = COLORS.gameOver;
+    // Minimal UI — just a subtle "TAP" hint that fades
+    if (state.time < 4) {
+      ctx.globalAlpha = Math.max(0, 1 - state.time / 4);
+      ctx.font = "14px monospace";
+      ctx.fillStyle = "#ffffff";
       ctx.textAlign = "center";
-      ctx.fillText(`${state.score}m`, w / 2, h / 2 - 20);
-
-      ctx.font = "14px 'JetBrains Mono', monospace";
-      ctx.fillStyle = COLORS.trail;
-      ctx.fillText(`best: ${state.bestScore}m`, w / 2, h / 2 + 20);
-
-      ctx.font = "18px 'Outfit', sans-serif";
-      ctx.fillStyle = COLORS.gameOver;
-      ctx.fillText("Again", w / 2, h / 2 + 70);
+      ctx.fillText("TAP TO SWING", w / 2, h - 40);
       ctx.textAlign = "left";
+      ctx.globalAlpha = 1;
     }
-  }, []);
+  }, [drawSpidey]);
 
-  // Game loop
-  const gameLoop = useCallback((timestamp: number) => {
-    if (lastTimeRef.current === 0) lastTimeRef.current = timestamp;
-    const dt = (timestamp - lastTimeRef.current) / 1000;
-    lastTimeRef.current = timestamp;
+  const gameLoop = useCallback((ts: number) => {
+    if (lastTRef.current === 0) lastTRef.current = ts;
+    const dt = (ts - lastTRef.current) / 1000;
+    lastTRef.current = ts;
 
     update(dt);
     render();
-
-    animFrameRef.current = requestAnimationFrame(gameLoop);
+    rafRef.current = requestAnimationFrame(gameLoop);
   }, [update, render]);
 
-  // Handle mouse/touch down — attach
-  const handlePointerDown = useCallback(() => {
-    const state = gameStateRef.current;
-    if (!state) return;
+  const handleTap = useCallback(() => {
+    const state = stateRef.current;
+    const canvas = canvasRef.current;
+    if (!state || !canvas) return;
 
-    mouseDownRef.current = true;
+    if (state.tapState === "ready") {
+      // Attach to nearest grapple point
+      const gp = findBestGrapple(state, canvas);
+      if (gp) {
+        const worldY = canvas.height - gp.y;
+        state.anchor = { x: gp.x, y: worldY };
+        const dx = state.player.x - gp.x;
+        const dy = state.player.y - worldY;
+        state.ropeLen = Math.sqrt(dx * dx + dy * dy);
+        state.swinging = true;
+        state.tapState = "attached";
+        audio.webShoot();
+        spawnWebParticles(state, gp.x, worldY);
+      }
+    } else {
+      // Release
+      state.swinging = false;
+      state.anchor = null;
+      state.tapState = "ready";
+      audio.webRelease();
 
-    if (state.gameOver) {
-      initGame();
-      // Start immediately on next click
-      setTimeout(() => {
-        const s = gameStateRef.current;
-        if (s) {
-          s.started = true;
-          setStarted(true);
-        }
-      }, 50);
-      return;
+      // Boost on release (momentum preservation + small upward kick)
+      state.velocity.y -= 80;
+      state.velocity.x *= 1.05;
+      spawnWebParticles(state, state.player.x, state.player.y);
     }
+  }, [findBestGrapple, spawnWebParticles]);
 
-    if (!state.started) {
-      state.started = true;
-      setStarted(true);
-    }
-
-    // Find nearest attach point and attach
-    const attachPoint = findNearestAttachPoint(state);
-    if (attachPoint) {
-      state.attached = true;
-      state.tetherPoint = { x: attachPoint.x, y: attachPoint.y };
-      const dx = state.player.x - attachPoint.x;
-      const dy = state.player.y - attachPoint.y;
-      state.ropeLength = Math.sqrt(dx * dx + dy * dy);
-
-      // Spawn attach particles
-      spawnParticles(state, attachPoint.x, attachPoint.y, 5);
-      audio.playAttach();
-    }
-  }, [initGame, findNearestAttachPoint, spawnParticles]);
-
-  // Handle mouse/touch up — detach
-  const handlePointerUp = useCallback(() => {
-    const state = gameStateRef.current;
-    if (!state) return;
-
-    mouseDownRef.current = false;
-
-    if (state.attached && state.tetherPoint) {
-      // Spawn release particles at player position
-      spawnParticles(state, state.player.x, state.player.y, 8);
-
-      // Add a small upward boost on release for game feel
-      state.velocity.y -= 50;
-      audio.playRelease();
-    }
-
-    state.attached = false;
-    state.tetherPoint = null;
-  }, [spawnParticles]);
-
-  // Canvas setup and resize
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -709,51 +853,42 @@ export default function Home() {
       canvas.width = window.innerWidth;
       canvas.height = window.innerHeight;
     };
-
     resize();
     window.addEventListener("resize", resize);
 
-    initGame();
-    lastTimeRef.current = 0;
-    animFrameRef.current = requestAnimationFrame(gameLoop);
+    initState();
+    lastTRef.current = 0;
+    rafRef.current = requestAnimationFrame(gameLoop);
 
     return () => {
       window.removeEventListener("resize", resize);
-      cancelAnimationFrame(animFrameRef.current);
+      cancelAnimationFrame(rafRef.current);
     };
-  }, [initGame, gameLoop]);
+  }, [initState, gameLoop]);
 
-  // Input listeners
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const handleKeyDown = (e: KeyboardEvent) => {
+    const onPointer = (e: PointerEvent) => {
+      e.preventDefault();
+      handleTap();
+    };
+    const onKey = (e: KeyboardEvent) => {
       if (e.code === "Space") {
         e.preventDefault();
-        handlePointerDown();
+        handleTap();
       }
     };
 
-    const handleKeyUp = (e: KeyboardEvent) => {
-      if (e.code === "Space") {
-        e.preventDefault();
-        handlePointerUp();
-      }
-    };
-
-    canvas.addEventListener("pointerdown", handlePointerDown);
-    canvas.addEventListener("pointerup", handlePointerUp);
-    window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("keyup", handleKeyUp);
+    canvas.addEventListener("pointerdown", onPointer);
+    window.addEventListener("keydown", onKey);
 
     return () => {
-      canvas.removeEventListener("pointerdown", handlePointerDown);
-      canvas.removeEventListener("pointerup", handlePointerUp);
-      window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("keyup", handleKeyUp);
+      canvas.removeEventListener("pointerdown", onPointer);
+      window.removeEventListener("keydown", onKey);
     };
-  }, [handlePointerDown, handlePointerUp]);
+  }, [handleTap]);
 
   return (
     <canvas
@@ -765,7 +900,7 @@ export default function Home() {
         width: "100vw",
         height: "100vh",
         display: "block",
-        cursor: "pointer",
+        cursor: "crosshair",
         touchAction: "none",
       }}
     />
