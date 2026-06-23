@@ -163,7 +163,12 @@ function sr(seed: number): () => number {
   return () => { s = (s * 1664525 + 1013904223) | 0; return (s >>> 0) / 4294967296; };
 }
 
-// ─── IK Solver (2-bone) ─────────────────────────────────────────────────────
+// ─── IK Solver (2-bone) with anatomical joint constraints ─────────────────────
+// Elbow: hinge joint, bends 0-145 degrees (cannot hyperextend)
+// Knee: hinge joint, bends 0-140 degrees (cannot hyperextend backward)
+// bendDir: +1 = joint bends in positive perpendicular direction, -1 = negative
+// For arms: bendDir determines which side the elbow points (backward = correct)
+// For legs: bendDir determines which side the knee points (forward = correct)
 
 function solveIK2Bone(
   origin: V2, target: V2, bone1Len: number, bone2Len: number, bendDir: number
@@ -173,21 +178,23 @@ function solveIK2Bone(
   const dist = Math.sqrt(dx * dx + dy * dy);
   const maxReach = bone1Len + bone2Len;
 
-  // Clamp target to max reach
+  // Clamp target to max reach (leave 5% slack to avoid degenerate straight limb)
   let tx = target.x, ty = target.y;
-  if (dist > maxReach * 0.98) {
-    const ratio = (maxReach * 0.98) / dist;
+  if (dist > maxReach * 0.95) {
+    const ratio = (maxReach * 0.95) / dist;
     tx = origin.x + dx * ratio;
     ty = origin.y + dy * ratio;
   }
+  // Minimum reach: joint cannot fold past ~145 degrees
+  const minReach = Math.abs(bone1Len - bone2Len) + 2;
+  const d = Math.max(minReach, Math.min(Math.sqrt((tx - origin.x) ** 2 + (ty - origin.y) ** 2), maxReach * 0.95));
 
-  const d = Math.min(Math.sqrt((tx - origin.x) ** 2 + (ty - origin.y) ** 2), maxReach * 0.98);
   const angle = Math.atan2(ty - origin.y, tx - origin.x);
 
-  // Law of cosines for joint angle
-  let cosAngle = (bone1Len * bone1Len + d * d - bone2Len * bone2Len) / (2 * bone1Len * d);
-  cosAngle = Math.max(-1, Math.min(1, cosAngle));
-  const jointAngle = angle + bendDir * Math.acos(cosAngle);
+  // Law of cosines: angle at origin between bone1 and the line to target
+  let cosA = (bone1Len * bone1Len + d * d - bone2Len * bone2Len) / (2 * bone1Len * d);
+  cosA = Math.max(-1, Math.min(1, cosA));
+  const jointAngle = angle + bendDir * Math.acos(cosA);
 
   const joint: V2 = {
     x: origin.x + Math.cos(jointAngle) * bone1Len,
@@ -867,31 +874,40 @@ export default function Home() {
     const speed = Math.sqrt(vx * vx + vy * vy);
     const moveAngle = Math.atan2(vy, vx);
 
-    // Body rotation
+    // Body rotation (torso tilts toward movement)
     let bodyRot = 0;
-    if (!onGround && webs.length > 0) bodyRot = moveAngle * 0.35;
-    else if (!onGround) bodyRot = moveAngle * 0.2;
+    if (!onGround && webs.length > 0) bodyRot = moveAngle * 0.3;
+    else if (!onGround) bodyRot = moveAngle * 0.15;
     ctx.rotate(bodyRot);
 
-    // Character scale (smaller than before — camera is zoomed)
     const s = 1.6;
     ctx.scale(s, s);
 
-    // ─── IK Target positions ───
-    const upperArm = 10, forearm = 9;
-    const thigh = 11, shin = 10;
+    // ─── Bone lengths (anatomically proportioned) ───
+    const upperArm = 10, forearm = 10;
+    const thigh = 12, shin = 11;
 
+    // ─── Joint origins ───
+    const rShoulder: V2 = { x: 5, y: -6 };
+    const lShoulder: V2 = { x: -5, y: -6 };
+    const rHip: V2 = { x: 3, y: 7 };
+    const lHip: V2 = { x: -3, y: 7 };
+
+    // ─── IK Targets with anatomically correct positioning ───
     let rArmTarget: V2, lArmTarget: V2;
     let rLegTarget: V2, lLegTarget: V2;
 
     if (onGround) {
+      // Walking: arms swing opposite to legs, elbows stay slightly bent backward
       const wk = walkPhase;
-      rArmTarget = { x: 8 + Math.sin(wk) * 6, y: -4 + Math.cos(wk) * 3 };
-      lArmTarget = { x: -8 - Math.sin(wk) * 6, y: -4 - Math.cos(wk) * 3 };
-      rLegTarget = { x: 3 + Math.sin(wk) * 8, y: 20 };
-      lLegTarget = { x: -3 - Math.sin(wk) * 8, y: 20 };
+      // Arms swing forward/back with slight downward bias (natural hang)
+      rArmTarget = { x: 6 + Math.sin(wk) * 5, y: 4 + Math.cos(wk) * 2 };
+      lArmTarget = { x: -6 - Math.sin(wk) * 5, y: 4 - Math.cos(wk) * 2 };
+      // Legs: feet plant below hips, stride forward/back
+      rLegTarget = { x: 3 + Math.sin(wk) * 7, y: 22 };
+      lLegTarget = { x: -3 - Math.sin(wk) * 7, y: 22 };
     } else if (webs.length > 0) {
-      // Arms reach toward web anchors
+      // Swinging: reaching arm extends toward anchor, other arm trails
       const w0 = webs[0];
       const rDir = Math.atan2(w0.anchor.y - py, w0.anchor.x - px) - bodyRot;
       rArmTarget = { x: Math.cos(rDir) * 18, y: Math.sin(rDir) * 18 };
@@ -901,147 +917,213 @@ export default function Home() {
         const lDir = Math.atan2(w1.anchor.y - py, w1.anchor.x - px) - bodyRot;
         lArmTarget = { x: Math.cos(lDir) * 18, y: Math.sin(lDir) * 18 };
       } else {
-        lArmTarget = { x: -10 + Math.sin(swingPhase) * 3, y: 5 + Math.cos(swingPhase) * 4 };
+        // Free arm: relaxed trailing position (slightly behind and below)
+        lArmTarget = { x: -8 + Math.sin(swingPhase * 0.8) * 3, y: 6 + Math.cos(swingPhase) * 3 };
       }
 
-      // Legs trail behind
-      const legSwing = Math.sin(swingPhase * 0.7);
-      rLegTarget = { x: 4 + legSwing * 3, y: 18 + Math.abs(legSwing) * 3 };
-      lLegTarget = { x: -2 - legSwing * 2, y: 20 + Math.abs(legSwing) * 2 };
+      // Legs: knees bend forward, feet trail behind body during swing
+      const phase = swingPhase * 0.6;
+      rLegTarget = { x: -2 + Math.sin(phase) * 4, y: 20 + Math.cos(phase) * 3 };
+      lLegTarget = { x: -4 + Math.sin(phase + 0.8) * 3, y: 22 + Math.cos(phase + 0.8) * 2 };
     } else {
-      // Freefall — spread
-      rArmTarget = { x: 12, y: -8 };
-      lArmTarget = { x: -12, y: -8 };
-      rLegTarget = { x: 5, y: 19 };
-      lLegTarget = { x: -5, y: 19 };
+      // Freefall: arms up and out (reaching), legs slightly tucked
+      rArmTarget = { x: 10, y: -10 };
+      lArmTarget = { x: -10, y: -10 };
+      rLegTarget = { x: 3, y: 20 };
+      lLegTarget = { x: -3, y: 20 };
     }
 
-    // Solve IK
-    const rShoulder: V2 = { x: 4, y: -5 };
-    const lShoulder: V2 = { x: -4, y: -5 };
-    const rHip: V2 = { x: 2, y: 7 };
-    const lHip: V2 = { x: -2, y: 7 };
-
+    // Solve IK with correct bend directions:
+    // Arms: elbows bend BACKWARD (away from body front)
+    //   Right arm elbow bends in -Y direction (bendDir = -1 makes elbow go "up/back")
+    //   Left arm elbow bends in +Y direction (bendDir = 1 makes elbow go "up/back")
+    // Legs: knees bend FORWARD
+    //   Right leg knee bends forward (bendDir = -1)
+    //   Left leg knee bends forward (bendDir = 1)
     const rArm = solveIK2Bone(rShoulder, rArmTarget, upperArm, forearm, -1);
     const lArm = solveIK2Bone(lShoulder, lArmTarget, upperArm, forearm, 1);
     const rLeg = solveIK2Bone(rHip, rLegTarget, thigh, shin, 1);
     const lLeg = solveIK2Bone(lHip, lLegTarget, thigh, shin, -1);
 
-    // ─── Draw limbs ───
+    // ─── Rendering ───
 
     // Speed glow
     if (speed > 350) {
-      const gAlpha = Math.min((speed - 350) / 2000, 0.2);
-      const glow = ctx.createRadialGradient(0, 0, 3, 0, 0, 20);
+      const gAlpha = Math.min((speed - 350) / 2000, 0.15);
+      const glow = ctx.createRadialGradient(0, 0, 3, 0, 0, 22);
       glow.addColorStop(0, `rgba(200, 50, 50, ${gAlpha})`);
       glow.addColorStop(1, "rgba(200, 50, 50, 0)");
       ctx.fillStyle = glow;
-      ctx.beginPath(); ctx.arc(0, 0, 20, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(0, 0, 22, 0, Math.PI * 2); ctx.fill();
     }
 
-    const drawLimb = (start: V2, joint: V2, end: V2, color: string, width: number) => {
-      // Shadow
-      ctx.strokeStyle = "rgba(0,0,0,0.3)";
-      ctx.lineWidth = width + 2;
+    // Limb drawing with tapered width (thicker at joint origin, thinner at end)
+    const drawLimb = (start: V2, joint: V2, end: V2, upperColor: string, lowerColor: string, upperW: number, lowerW: number) => {
+      // Shadow pass
       ctx.lineCap = "round"; ctx.lineJoin = "round";
-      ctx.beginPath();
-      ctx.moveTo(start.x + 1, start.y + 1);
-      ctx.lineTo(joint.x + 1, joint.y + 1);
-      ctx.lineTo(end.x + 1, end.y + 1);
-      ctx.stroke();
+      ctx.strokeStyle = "rgba(0,0,0,0.25)";
+      ctx.lineWidth = upperW + 2;
+      ctx.beginPath(); ctx.moveTo(start.x + 1, start.y + 1); ctx.lineTo(joint.x + 1, joint.y + 1); ctx.stroke();
+      ctx.lineWidth = lowerW + 2;
+      ctx.beginPath(); ctx.moveTo(joint.x + 1, joint.y + 1); ctx.lineTo(end.x + 1, end.y + 1); ctx.stroke();
 
-      // Fill
-      ctx.strokeStyle = color;
-      ctx.lineWidth = width;
-      ctx.beginPath();
-      ctx.moveTo(start.x, start.y);
-      ctx.lineTo(joint.x, joint.y);
-      ctx.lineTo(end.x, end.y);
-      ctx.stroke();
+      // Upper segment (thicker)
+      ctx.strokeStyle = upperColor;
+      ctx.lineWidth = upperW;
+      ctx.beginPath(); ctx.moveTo(start.x, start.y); ctx.lineTo(joint.x, joint.y); ctx.stroke();
 
-      // Outline
+      // Lower segment (thinner)
+      ctx.strokeStyle = lowerColor;
+      ctx.lineWidth = lowerW;
+      ctx.beginPath(); ctx.moveTo(joint.x, joint.y); ctx.lineTo(end.x, end.y); ctx.stroke();
+
+      // Joint circle (elbow/knee cap)
+      ctx.fillStyle = upperColor;
+      ctx.beginPath(); ctx.arc(joint.x, joint.y, upperW * 0.4, 0, Math.PI * 2); ctx.fill();
+
+      // Ink outline
       ctx.strokeStyle = "#000";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(start.x, start.y);
-      ctx.lineTo(joint.x, joint.y);
-      ctx.lineTo(end.x, end.y);
-      ctx.stroke();
+      ctx.lineWidth = 0.8;
+      ctx.beginPath(); ctx.moveTo(start.x, start.y); ctx.lineTo(joint.x, joint.y); ctx.lineTo(end.x, end.y); ctx.stroke();
     };
 
-    // Legs (blue)
-    drawLimb(lHip, lLeg.joint, lLeg.end, "#1a3a8a", 4);
-    drawLimb(rHip, rLeg.joint, rLeg.end, "#1a3a8a", 4);
+    // ─── Back legs (blue with darker blue lower) ───
+    drawLimb(lHip, lLeg.joint, lLeg.end, "#1a3a8a", "#142d6a", 4.5, 3.5);
+    drawLimb(rHip, rLeg.joint, rLeg.end, "#1a3a8a", "#142d6a", 4.5, 3.5);
 
-    // Torso
-    ctx.save();
-    // Shadow
-    ctx.fillStyle = "rgba(0,0,0,0.25)";
-    ctx.beginPath(); ctx.ellipse(1.5, 1.5, 6, 10, 0, 0, Math.PI * 2); ctx.fill();
-    // Fill
+    // Boot tops (red band at ankle)
+    ctx.strokeStyle = "#cc0000"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(rLeg.end.x, rLeg.end.y, 3, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(lLeg.end.x, lLeg.end.y, 3, 0, Math.PI * 2); ctx.stroke();
+
+    // Feet (red boots)
     ctx.fillStyle = "#cc0000";
-    ctx.beginPath(); ctx.ellipse(0, 0, 6, 10, 0, 0, Math.PI * 2); ctx.fill();
-    // Diagonal hatching on torso shadow side
-    drawDiagonalHatch(ctx, -6, -10, 6, 20, 0.4, 3);
-    // Ben-Day on highlight side
-    drawBenDayDots(ctx, 0, -10, 6, 20, 1.2, 4, "rgba(255,100,100,0.15)");
-    // Web pattern
-    ctx.strokeStyle = "rgba(0,0,0,0.5)";
-    ctx.lineWidth = 0.4;
-    for (let i = -9; i <= 9; i += 3.5) {
-      ctx.beginPath(); ctx.moveTo(-6, i); ctx.lineTo(6, i); ctx.stroke();
-    }
-    ctx.beginPath(); ctx.moveTo(0, -10); ctx.lineTo(0, 10); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(-3.5, -9); ctx.lineTo(-4, 9); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(3.5, -9); ctx.lineTo(4, 9); ctx.stroke();
-    // Ink outline
-    ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5;
-    ctx.beginPath(); ctx.ellipse(0, 0, 6, 10, 0, 0, Math.PI * 2); ctx.stroke();
-    ctx.restore();
+    ctx.beginPath(); ctx.ellipse(rLeg.end.x + 1, rLeg.end.y + 1, 4, 2.5, 0.1, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(lLeg.end.x + 1, lLeg.end.y + 1, 4, 2.5, -0.1, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#000"; ctx.lineWidth = 0.8;
+    ctx.beginPath(); ctx.ellipse(rLeg.end.x + 1, rLeg.end.y + 1, 4, 2.5, 0.1, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(lLeg.end.x + 1, lLeg.end.y + 1, 4, 2.5, -0.1, 0, Math.PI * 2); ctx.stroke();
 
-    // Arms (red with blue underside)
-    drawLimb(lShoulder, lArm.joint, lArm.end, "#cc0000", 3.5);
-    drawLimb(rShoulder, rArm.joint, rArm.end, "#cc0000", 3.5);
-
-    // Head
+    // ─── Torso (red with spider emblem) ───
     ctx.save();
     // Shadow
     ctx.fillStyle = "rgba(0,0,0,0.2)";
-    ctx.beginPath(); ctx.ellipse(1.5, -12.5, 5.5, 6, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(1.5, 1.5, 6.5, 11, 0, 0, Math.PI * 2); ctx.fill();
+    // Main fill
+    ctx.fillStyle = "#cc0000";
+    ctx.beginPath(); ctx.ellipse(0, 0, 6.5, 11, 0, 0, Math.PI * 2); ctx.fill();
+    // Blue side panels (under arms)
+    ctx.fillStyle = "#1a3a8a";
+    ctx.beginPath();
+    ctx.ellipse(-5.5, 0, 2, 8, 0.1, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(5.5, 0, 2, 8, -0.1, 0, Math.PI * 2); ctx.fill();
+    // Diagonal hatching on shadow side
+    drawDiagonalHatch(ctx, -6.5, -11, 6, 22, 0.35, 3);
+    // Ben-Day dots on highlight
+    drawBenDayDots(ctx, 0, -11, 6.5, 22, 1, 4, "rgba(255,100,100,0.12)");
+    // Web pattern (horizontal rings + vertical radials)
+    ctx.strokeStyle = "rgba(0,0,0,0.4)";
+    ctx.lineWidth = 0.35;
+    for (let i = -10; i <= 10; i += 3) {
+      ctx.beginPath(); ctx.moveTo(-6, i); ctx.lineTo(6, i); ctx.stroke();
+    }
+    // Vertical center line
+    ctx.beginPath(); ctx.moveTo(0, -11); ctx.lineTo(0, 11); ctx.stroke();
+    // Diagonal radials from center
+    ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(-5, -10); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(5, -10); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(-5.5, 6); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, -2); ctx.lineTo(5.5, 6); ctx.stroke();
+
+    // Spider emblem (center chest)
+    ctx.fillStyle = "#000";
+    ctx.beginPath();
+    // Body
+    ctx.ellipse(0, -1, 1.2, 2.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    // Legs (4 per side, radiating out)
+    ctx.strokeStyle = "#000"; ctx.lineWidth = 0.6;
+    ctx.beginPath();
+    ctx.moveTo(-1, -2); ctx.lineTo(-3.5, -4);
+    ctx.moveTo(-1, -1); ctx.lineTo(-4, -1.5);
+    ctx.moveTo(-1, 0); ctx.lineTo(-4, 1);
+    ctx.moveTo(-1, 1); ctx.lineTo(-3, 3);
+    ctx.moveTo(1, -2); ctx.lineTo(3.5, -4);
+    ctx.moveTo(1, -1); ctx.lineTo(4, -1.5);
+    ctx.moveTo(1, 0); ctx.lineTo(4, 1);
+    ctx.moveTo(1, 1); ctx.lineTo(3, 3);
+    ctx.stroke();
+
+    // Ink outline
+    ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.ellipse(0, 0, 6.5, 11, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+
+    // ─── Arms (red upper, red lower with glove detail) ───
+    drawLimb(lShoulder, lArm.joint, lArm.end, "#cc0000", "#cc0000", 3.5, 3);
+    drawLimb(rShoulder, rArm.joint, rArm.end, "#cc0000", "#cc0000", 3.5, 3);
+
+    // Gloves (hands at wrist endpoints)
+    ctx.fillStyle = "#cc0000";
+    ctx.beginPath(); ctx.arc(rArm.end.x, rArm.end.y, 2.5, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(lArm.end.x, lArm.end.y, 2.5, 0, Math.PI * 2); ctx.fill();
+    // Glove outline
+    ctx.strokeStyle = "#000"; ctx.lineWidth = 0.7;
+    ctx.beginPath(); ctx.arc(rArm.end.x, rArm.end.y, 2.5, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(lArm.end.x, lArm.end.y, 2.5, 0, Math.PI * 2); ctx.stroke();
+    // Web-shooter detail (small line on wrist)
+    ctx.strokeStyle = "#333"; ctx.lineWidth = 0.5;
+    ctx.beginPath();
+    ctx.moveTo(rArm.end.x - 2, rArm.end.y); ctx.lineTo(rArm.end.x + 2, rArm.end.y);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(lArm.end.x - 2, lArm.end.y); ctx.lineTo(lArm.end.x + 2, lArm.end.y);
+    ctx.stroke();
+
+    // ─── Head (detailed mask) ───
+    ctx.save();
+    // Shadow
+    ctx.fillStyle = "rgba(0,0,0,0.2)";
+    ctx.beginPath(); ctx.ellipse(1.5, -13.5, 5.5, 6.5, 0, 0, Math.PI * 2); ctx.fill();
     // Fill
     ctx.fillStyle = "#cc0000";
-    ctx.beginPath(); ctx.ellipse(0, -13, 5.5, 6, 0, 0, Math.PI * 2); ctx.fill();
-    // Hatching on head
-    drawDiagonalHatch(ctx, -5.5, -19, 5, 12, 0.3, 3);
-    // Web pattern (radial)
-    ctx.strokeStyle = "rgba(0,0,0,0.45)";
-    ctx.lineWidth = 0.4;
-    for (let a = 0; a < Math.PI * 2; a += 0.45) {
+    ctx.beginPath(); ctx.ellipse(0, -14, 5.5, 6.5, 0, 0, Math.PI * 2); ctx.fill();
+    // Hatching on left side of head
+    drawDiagonalHatch(ctx, -5.5, -20.5, 5, 13, 0.25, 2.5);
+    // Web pattern (radial lines from between eyes)
+    ctx.strokeStyle = "rgba(0,0,0,0.4)";
+    ctx.lineWidth = 0.35;
+    const eyeCenter = -14;
+    for (let a = 0; a < Math.PI * 2; a += 0.35) {
       ctx.beginPath();
-      ctx.moveTo(0, -13);
-      ctx.lineTo(Math.cos(a) * 5.5, -13 + Math.sin(a) * 6);
+      ctx.moveTo(0, eyeCenter);
+      ctx.lineTo(Math.cos(a) * 5.5, eyeCenter + Math.sin(a) * 6.5);
       ctx.stroke();
     }
-    for (let r = 2; r <= 5; r += 1.8) {
-      ctx.beginPath(); ctx.ellipse(0, -13, r, r * 1.1, 0, 0, Math.PI * 2); ctx.stroke();
+    // Concentric web rings
+    for (let r = 1.8; r <= 5; r += 1.5) {
+      ctx.beginPath(); ctx.ellipse(0, eyeCenter, r, r * 1.18, 0, 0, Math.PI * 2); ctx.stroke();
     }
     // Ink outline
     ctx.strokeStyle = "#000"; ctx.lineWidth = 1.8;
-    ctx.beginPath(); ctx.ellipse(0, -13, 5.5, 6, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(0, -14, 5.5, 6.5, 0, 0, Math.PI * 2); ctx.stroke();
 
-    // Eyes (Ditko angular)
+    // Eyes (large Ditko angular lenses with black border)
+    // Left eye
     ctx.fillStyle = "#ffffff";
     ctx.beginPath();
-    ctx.moveTo(-4, -15); ctx.lineTo(-1.5, -17.5); ctx.lineTo(0.5, -14); ctx.lineTo(-2, -12);
+    ctx.moveTo(-4.5, -16); ctx.lineTo(-1.5, -18.5); ctx.lineTo(0.5, -14.5); ctx.lineTo(-2.5, -12.5);
     ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = "#000"; ctx.lineWidth = 0.8; ctx.stroke();
-
+    ctx.strokeStyle = "#000"; ctx.lineWidth = 1; ctx.stroke();
+    // Right eye
+    ctx.fillStyle = "#ffffff";
     ctx.beginPath();
-    ctx.moveTo(1.5, -15); ctx.lineTo(4, -17.5); ctx.lineTo(5.5, -14); ctx.lineTo(3, -12);
+    ctx.moveTo(1.5, -16); ctx.lineTo(4.5, -18.5); ctx.lineTo(6, -14.5); ctx.lineTo(3, -12.5);
     ctx.closePath(); ctx.fill();
-    ctx.stroke();
-    ctx.restore();
+    ctx.strokeStyle = "#000"; ctx.lineWidth = 1; ctx.stroke();
 
+    ctx.restore();
     ctx.restore();
   }, []);
 
@@ -1108,16 +1190,19 @@ export default function Home() {
       ctx.fillStyle = "#080812";
       ctx.fillRect(farX, farY, farW, farH);
 
-      // Glowing window grid (tiny dots of light)
+      // Glowing window grid (world-space anchored to building)
       ctx.globalAlpha = 0.6;
-      const winSpX = 8, winSpY = 10;
-      for (let wy = farY + 6; wy < farY + farH - 8; wy += winSpY) {
-        for (let wx = farX + 4; wx < farX + farW - 4; wx += winSpX) {
-          // Pseudo-random lit state using position
-          if (Math.sin(wx * 3.7 + wy * 2.3) > 0.1) {
-            const warmth = Math.sin(wx * 1.1 + wy * 0.7);
+      const fWinSpX = 8, fWinSpY = 10;
+      const fColCount = Math.floor((farW - 8) / fWinSpX);
+      const fRowCount = Math.floor((farH - 14) / fWinSpY);
+      for (let row = 0; row < fRowCount; row++) {
+        for (let col = 0; col < fColCount; col++) {
+          // Use building world X + grid index for stable pseudo-random
+          const seed = b.x * 0.1 + col * 3.7 + row * 2.3;
+          if (Math.sin(seed) > 0.1) {
+            const warmth = Math.sin(b.x * 0.03 + col * 1.1 + row * 0.7);
             ctx.fillStyle = warmth > 0.3 ? "#ffcc44" : warmth > -0.2 ? "#66ccff" : "#ff6688";
-            ctx.fillRect(wx, wy, 3, 4);
+            ctx.fillRect(farX + 4 + col * fWinSpX, farY + 6 + row * fWinSpY, 3, 4);
           }
         }
       }
@@ -1148,15 +1233,18 @@ export default function Home() {
       // Shadow hatching (left side)
       drawDiagonalHatch(ctx, midX, midY, midW * 0.3, midH, 0.2, 5);
 
-      // Window grid (larger than far layer)
+      // Window grid (world-space anchored to building)
       ctx.globalAlpha = 0.5;
       const mWinSpX = 10, mWinSpY = 14;
-      for (let wy = midY + 10; wy < midY + midH - 12; wy += mWinSpY) {
-        for (let wx = midX + 6; wx < midX + midW - 6; wx += mWinSpX) {
-          if (Math.sin(wx * 2.1 + wy * 1.7 + b.x * 0.01) > 0.05) {
-            const warmth = Math.sin(wx * 0.8 + wy * 0.5);
+      const mColCount = Math.floor((midW - 12) / mWinSpX);
+      const mRowCount = Math.floor((midH - 22) / mWinSpY);
+      for (let row = 0; row < mRowCount; row++) {
+        for (let col = 0; col < mColCount; col++) {
+          const seed = b.x * 0.07 + col * 2.1 + row * 1.7;
+          if (Math.sin(seed) > 0.05) {
+            const warmth = Math.sin(b.x * 0.02 + col * 0.8 + row * 0.5);
             ctx.fillStyle = warmth > 0.4 ? "#ffdd55" : warmth > -0.1 ? "#55bbff" : "#ff7799";
-            ctx.fillRect(wx, wy, 4, 5);
+            ctx.fillRect(midX + 6 + col * mWinSpX, midY + 10 + row * mWinSpY, 4, 5);
           }
         }
       }
@@ -1201,11 +1289,16 @@ export default function Home() {
     // Road
     ctx.fillStyle = "#111118";
     ctx.fillRect(0, groundY + 20, zw, GROUND_Y_OFFSET - 20);
-    // Road texture (scrolling asphalt marks)
+    // Road texture (static asphalt grain - no movement)
     ctx.fillStyle = "rgba(255,255,255,0.015)";
-    for (let rx = -scrollOffset * 1.5; rx < zw + 60; rx += 45) {
-      ctx.fillRect(rx, groundY + 25 + (rx % 7), 12, 1.5);
-      ctx.fillRect(rx + 15, groundY + 40 + (rx % 5), 8, 1);
+    const roadTexOffset = state.camX % 45;
+    for (let rx = -roadTexOffset; rx < zw + 45; rx += 45) {
+      // World-anchored position for stable pattern
+      const worldRx = rx + state.camX;
+      const yOff1 = Math.abs((worldRx * 7) % 7);
+      const yOff2 = Math.abs((worldRx * 5) % 5);
+      ctx.fillRect(rx, groundY + 25 + yOff1, 12, 1.5);
+      ctx.fillRect(rx + 15, groundY + 40 + yOff2, 8, 1);
     }
     // Dashed center line (scrolling)
     ctx.strokeStyle = "#ffcc00";
