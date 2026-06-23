@@ -1,4 +1,4 @@
-import { useEffect, useRef, useCallback } from "react";
+import { useEffect, useRef, useCallback, useState } from "react";
 
 /**
  * Spider-Man Free-Roam Swing Experience v4
@@ -462,6 +462,14 @@ export default function Home() {
   const stateRef = useRef<GameState | null>(null);
   const rafRef = useRef<number>(0);
   const lastTRef = useRef<number>(0);
+  const [paused, setPaused] = useState(false);
+  const [debugMode, setDebugMode] = useState(false);
+  const pausedRef = useRef(false);
+  const debugRef = useRef(false);
+
+  // Keep refs in sync with state for use inside callbacks
+  useEffect(() => { pausedRef.current = paused; }, [paused]);
+  useEffect(() => { debugRef.current = debugMode; }, [debugMode]);
 
   const init = useCallback(() => {
     const canvas = canvasRef.current;
@@ -2066,13 +2074,101 @@ export default function Home() {
       ctx.textAlign = "left";
       ctx.globalAlpha = 1;
     }
+
+    // ─── Debug Overlay ───
+    if (debugRef.current) {
+      ctx.save();
+      ctx.scale(ZOOM, ZOOM);
+      const dbgGroundY = (h / ZOOM) - GROUND_Y_OFFSET;
+
+      // Ground line (bright green)
+      ctx.strokeStyle = "#00ff00";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(0, dbgGroundY);
+      ctx.lineTo(w / ZOOM, dbgGroundY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Label
+      ctx.font = "9px monospace";
+      ctx.fillStyle = "#00ff00";
+      ctx.fillText(`groundY: ${dbgGroundY.toFixed(0)}`, 5, dbgGroundY - 4);
+
+      // Grapple points (all valid anchors on visible buildings)
+      for (const b of state.buildings) {
+        const screenBx = b.x - state.camX;
+        if (screenBx + b.w < -200 || screenBx > w / ZOOM + 300) continue;
+
+        const roofY = dbgGroundY - b.h;
+        const points: V2[] = [
+          { x: b.x + 5, y: roofY + 2 },
+          { x: b.x + b.w - 5, y: roofY + 2 },
+          { x: b.x + b.w / 2, y: roofY + 2 },
+          { x: b.x + b.w - 3, y: roofY + b.h * 0.15 },
+          { x: b.x + 3, y: roofY + b.h * 0.15 },
+          { x: b.x + b.w / 2, y: roofY + b.h * 0.3 },
+          { x: b.x + 5, y: roofY + b.h * 0.35 },
+          { x: b.x + b.w - 5, y: roofY + b.h * 0.35 },
+        ];
+        if (b.h > 400) {
+          points.push({ x: b.x + b.w / 2, y: roofY + b.h * 0.1 });
+          points.push({ x: b.x + b.w - 5, y: roofY + b.h * 0.2 });
+          points.push({ x: b.x + 5, y: roofY + b.h * 0.45 });
+        }
+        if (b.hasFireEscape) {
+          for (let fy = 0.12; fy < 0.6; fy += 0.12) {
+            points.push({ x: b.x + 8, y: roofY + b.h * fy });
+          }
+        }
+
+        for (const p of points) {
+          const sx = p.x - state.camX;
+          const sy = p.y - state.camY;
+          // Check if in range
+          const dx = p.x - state.px;
+          const dy = p.y - state.py;
+          const dist = Math.sqrt(dx * dx + dy * dy);
+          const inRange = dist <= ROPE_MAX && dist >= ROPE_MIN && p.y < state.py - 20;
+
+          ctx.beginPath();
+          ctx.arc(sx, sy, inRange ? 4 : 2.5, 0, Math.PI * 2);
+          ctx.fillStyle = inRange ? "rgba(0,255,100,0.8)" : "rgba(255,100,0,0.5)";
+          ctx.fill();
+          ctx.strokeStyle = inRange ? "#00ff66" : "#ff6600";
+          ctx.lineWidth = 0.5;
+          ctx.stroke();
+        }
+      }
+
+      // Player position marker
+      const psx = state.px - state.camX;
+      const psy = state.py - state.camY;
+      ctx.strokeStyle = "#ff00ff";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(psx - 8, psy); ctx.lineTo(psx + 8, psy);
+      ctx.moveTo(psx, psy - 8); ctx.lineTo(psx, psy + 8);
+      ctx.stroke();
+      ctx.font = "8px monospace";
+      ctx.fillStyle = "#ff00ff";
+      ctx.fillText(`(${state.px.toFixed(0)}, ${state.py.toFixed(0)})`, psx + 10, psy - 4);
+      ctx.fillText(`v: (${state.vx.toFixed(0)}, ${state.vy.toFixed(0)})`, psx + 10, psy + 6);
+      ctx.fillText(`angle: ${(state.bodyAngle * 180 / Math.PI).toFixed(1)}°`, psx + 10, psy + 16);
+      ctx.fillText(`angVel: ${state.angularVel.toFixed(2)}`, psx + 10, psy + 26);
+
+      ctx.restore();
+    }
   }, [drawBuilding, drawStreetProp, drawSpidey]);
 
   const gameLoop = useCallback((ts: number) => {
     if (lastTRef.current === 0) lastTRef.current = ts;
     const dt = (ts - lastTRef.current) / 1000;
     lastTRef.current = ts;
-    update(dt);
+    if (!pausedRef.current) {
+      update(dt);
+    }
     render();
     rafRef.current = requestAnimationFrame(gameLoop);
   }, [update, render]);
@@ -2177,21 +2273,77 @@ export default function Home() {
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const onPointer = (e: PointerEvent) => { e.preventDefault(); handleTap(); };
-    const onKey = (e: KeyboardEvent) => { if (e.code === "Space") { e.preventDefault(); handleTap(); } };
+    const onPointer = (e: PointerEvent) => { if (!pausedRef.current) { e.preventDefault(); handleTap(); } };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === "Space" && !pausedRef.current) { e.preventDefault(); handleTap(); }
+      if (e.code === "Escape") { e.preventDefault(); setPaused(p => !p); }
+    };
     canvas.addEventListener("pointerdown", onPointer);
     window.addEventListener("keydown", onKey);
     return () => { canvas.removeEventListener("pointerdown", onPointer); window.removeEventListener("keydown", onKey); };
   }, [handleTap]);
 
   return (
-    <canvas
-      ref={canvasRef}
-      style={{
-        position: "fixed", top: 0, left: 0,
-        width: "100vw", height: "100vh",
-        display: "block", cursor: "crosshair", touchAction: "none",
-      }}
-    />
+    <>
+      <canvas
+        ref={canvasRef}
+        style={{
+          position: "fixed", top: 0, left: 0,
+          width: "100vw", height: "100vh",
+          display: "block", cursor: "crosshair", touchAction: "none",
+        }}
+      />
+      {paused && (
+        <div
+          style={{
+            position: "fixed", inset: 0,
+            display: "flex", alignItems: "center", justifyContent: "center",
+            background: "rgba(0,0,0,0.75)",
+            backdropFilter: "blur(4px)",
+            zIndex: 100,
+          }}
+          onClick={(e) => { if (e.target === e.currentTarget) setPaused(false); }}
+        >
+          <div style={{
+            background: "#1a1a2e",
+            border: "1px solid #333",
+            borderRadius: 8,
+            padding: "32px 40px",
+            minWidth: 280,
+            color: "#eee",
+            fontFamily: "monospace",
+          }}>
+            <h2 style={{ margin: "0 0 24px", fontSize: 20, fontWeight: 700, letterSpacing: 2, textTransform: "uppercase", textAlign: "center" }}>
+              PAUSED
+            </h2>
+            <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+              <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16, cursor: "pointer" }}>
+                <span style={{ fontSize: 13 }}>Debug Mode</span>
+                <input
+                  type="checkbox"
+                  checked={debugMode}
+                  onChange={(e) => setDebugMode(e.target.checked)}
+                  style={{ width: 18, height: 18, cursor: "pointer", accentColor: "#00ff66" }}
+                />
+              </label>
+              <p style={{ fontSize: 10, color: "#888", margin: 0 }}>
+                Shows ground line, grapple points (green=in range, orange=out of range), player position, velocity, and body angle.
+              </p>
+              <hr style={{ border: "none", borderTop: "1px solid #333", margin: "8px 0" }} />
+              <button
+                onClick={() => setPaused(false)}
+                style={{
+                  background: "#333", border: "1px solid #555", borderRadius: 4,
+                  color: "#fff", padding: "10px 16px", cursor: "pointer",
+                  fontSize: 13, fontFamily: "monospace", letterSpacing: 1,
+                }}
+              >
+                RESUME (ESC)
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
