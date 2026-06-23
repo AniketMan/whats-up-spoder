@@ -123,15 +123,15 @@ interface GameState {
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-const GRAVITY = 1400;
+const GRAVITY = 1600; // Stronger gravity for more dramatic drops before tension catches
 const MIN_VX = 180;
 const GROUND_Y_OFFSET = 100;
 const MAX_WEBS = 2;
-const ROPE_MAX = 500;
-const ROPE_MIN = 80;
-const JUMP_VY = -450;
+const ROPE_MAX = 650; // Longer webs for bigger arcs
+const ROPE_MIN = 60;
+const JUMP_VY = -500;
 const DOUBLE_TAP_MS = 250;
-const ZOOM = 1.4; // Camera zoom factor for closer view
+const ZOOM = 1.4;
 const MAX_GAP = 180; // Max gap between buildings (ensures swing reach)
 const MIN_BUILDING_H = 350; // Taller buildings for better swinging
 
@@ -551,33 +551,53 @@ export default function Home() {
       state.vy += GRAVITY * dt;
     }
 
-    // Web constraints
+    // Web physics: rope with slack and tension
+    // When distance < ropeLen: no constraint (freefall with slack)
+    // When distance >= ropeLen: tension force pulls toward arc (pendulum)
+    // This gives the "drop then catch" feel instead of rigid stick behavior
     if (state.webs.length > 0) {
-      let nx = state.px + state.vx * dt;
-      let ny = state.py + state.vy * dt;
+      // Apply velocity first (freefall portion)
+      state.px += state.vx * dt;
+      state.py += state.vy * dt;
 
       for (const web of state.webs) {
         web.age += dt;
-        const dx = nx - web.anchor.x;
-        const dy = ny - web.anchor.y;
+        const dx = state.px - web.anchor.x;
+        const dy = state.py - web.anchor.y;
         const dist = Math.sqrt(dx * dx + dy * dy);
 
         if (dist > web.ropeLen) {
-          const ratio = web.ropeLen / dist;
-          nx = web.anchor.x + dx * ratio;
-          ny = web.anchor.y + dy * ratio;
-        }
+          // Rope is taut: apply tension constraint
+          // Position correction: snap back to rope length
+          const nx = dx / dist;
+          const ny = dy / dist;
+          state.px = web.anchor.x + nx * web.ropeLen;
+          state.py = web.anchor.y + ny * web.ropeLen;
 
-        // Slight reel-in
-        if (web.ropeLen > ROPE_MIN + 40) {
-          web.ropeLen -= 15 * dt;
+          // Velocity correction: remove radial component (keep tangential)
+          // This converts linear momentum into angular momentum (pendulum)
+          const radialVel = state.vx * nx + state.vy * ny;
+          if (radialVel > 0) {
+            // Only remove outward radial velocity (tension can't push)
+            state.vx -= radialVel * nx;
+            state.vy -= radialVel * ny;
+          }
+
+          // Slight centripetal boost for satisfying swing speed
+          const tangentialSpeed = Math.sqrt(state.vx * state.vx + state.vy * state.vy);
+          if (tangentialSpeed > 50) {
+            state.vx *= 1.001;
+            state.vy *= 1.001;
+          }
+        }
+        // else: rope has slack, no constraint applied (character falls freely)
+
+        // Gentle reel-in (only when taut, simulates Spidey pulling himself up)
+        if (dist >= web.ropeLen * 0.95 && web.ropeLen > ROPE_MIN + 30) {
+          web.ropeLen -= 25 * dt;
         }
       }
 
-      state.vx = (nx - state.px) / dt;
-      state.vy = (ny - state.py) / dt;
-      state.px = nx;
-      state.py = ny;
       state.onGround = false;
       state.swingPhase += dt * 3;
     } else {
@@ -690,25 +710,32 @@ export default function Home() {
     ctx.lineWidth = 2;
     ctx.strokeRect(bx, by, b.w, b.h);
 
-    // ─── Windows ───
+    // ─── Windows (world-space anchored: use building x + grid col/row for stable pattern) ───
     const winSpacingX = b.windowStyle < 2 ? 14 : 18;
     const winSpacingY = 30;
     const winW = b.windowStyle < 2 ? 6 : 10;
     const winH = b.windowStyle < 2 ? 8 : 12;
+    const nCols = Math.floor((b.w - 20) / winSpacingX);
+    const nRows = Math.floor((b.h - 50) / winSpacingY);
 
-    for (let wy = by + 20; wy < by + b.h - 30; wy += winSpacingY) {
-      for (let wx = bx + 10; wx < bx + b.w - 10; wx += winSpacingX) {
-        const lit = Math.sin(wx * 0.1 + wy * 0.05 + time * 0.3) > 0.2;
+    for (let row = 0; row < nRows; row++) {
+      for (let col = 0; col < nCols; col++) {
+        // Stable lit/unlit based on building world position + grid index (never changes)
+        const seed = b.x * 0.13 + col * 7.3 + row * 4.7;
+        const lit = Math.sin(seed) > 0.15;
+        const drawX = bx + 10 + col * winSpacingX;
+        const drawY = by + 20 + row * winSpacingY;
         if (lit) {
-          const warmth = Math.random();
-          ctx.fillStyle = warmth > 0.5 ? "#ffcc44" : warmth > 0.3 ? "#44aaff" : "#ff6688";
-          ctx.fillRect(wx, wy, winW, winH);
+          // Stable color based on seed (not Math.random which changes every frame)
+          const warmth = Math.sin(seed * 2.1 + 0.5);
+          ctx.fillStyle = warmth > 0.3 ? "#ffcc44" : warmth > -0.2 ? "#44aaff" : "#ff6688";
+          ctx.fillRect(drawX, drawY, winW, winH);
           // Window glow
-          ctx.fillStyle = `rgba(255,200,100,0.05)`;
-          ctx.fillRect(wx - 2, wy - 2, winW + 4, winH + 4);
+          ctx.fillStyle = "rgba(255,200,100,0.05)";
+          ctx.fillRect(drawX - 2, drawY - 2, winW + 4, winH + 4);
         } else {
           ctx.fillStyle = "rgba(0,0,0,0.3)";
-          ctx.fillRect(wx, wy, winW, winH);
+          ctx.fillRect(drawX, drawY, winW, winH);
         }
       }
     }
@@ -995,76 +1022,124 @@ export default function Home() {
     const speed = Math.sqrt(vx * vx + vy * vy);
     const moveAngle = Math.atan2(vy, vx);
 
-    // Body rotation (torso tilts toward movement)
+    // Body rotation: tracks velocity vector for natural momentum feel
+    // During swing: body aligns with velocity (allows full rotation/flipping)
+    // On ground: upright
     let bodyRot = 0;
-    if (!onGround && webs.length > 0) bodyRot = moveAngle * 0.3;
-    else if (!onGround) bodyRot = moveAngle * 0.15;
+    if (!onGround && webs.length > 0) {
+      // Swinging: body follows velocity direction aggressively
+      // moveAngle is atan2(vy, vx), so when going down it's ~PI/2, up is ~-PI/2
+      // Subtract PI/2 so "straight down" = 0 rotation (body hangs naturally)
+      bodyRot = moveAngle - Math.PI * 0.5;
+      // Normalize to [-PI, PI] to prevent sudden jumps
+      while (bodyRot > Math.PI) bodyRot -= Math.PI * 2;
+      while (bodyRot < -Math.PI) bodyRot += Math.PI * 2;
+      // Scale: at low speed barely rotates, at high speed full rotation
+      const rotScale = Math.min(speed / 600, 1.0);
+      bodyRot *= rotScale;
+    } else if (!onGround) {
+      // Freefall: body rotates with velocity (can flip if launched upward then falls)
+      bodyRot = moveAngle * 0.6;
+    }
     ctx.rotate(bodyRot);
 
-    const s = 1.6;
+    const s = 1.15;
     ctx.scale(s, s);
 
-    // ─── Bone lengths (anatomically proportioned) ───
-    const upperArm = 10, forearm = 10;
-    const thigh = 12, shin = 11;
+    // ─── Bone lengths (human proportions: upper arm ≈ forearm, thigh > shin) ───
+    const upperArm = 9, forearm = 8;
+    const thigh = 11, shin = 10;
 
-    // ─── Joint origins ───
-    const rShoulder: V2 = { x: 5, y: -6 };
-    const lShoulder: V2 = { x: -5, y: -6 };
-    const rHip: V2 = { x: 3, y: 7 };
-    const lHip: V2 = { x: -3, y: 7 };
+    // ─── Joint origins (shoulders wider than hips) ───
+    const rShoulder: V2 = { x: 5, y: -7 };
+    const lShoulder: V2 = { x: -5, y: -7 };
+    const rHip: V2 = { x: 2.5, y: 8 };
+    const lHip: V2 = { x: -2.5, y: 8 };
 
-    // ─── IK Targets with anatomically correct positioning ───
+    // ─── IK Targets ───
+    // Key anatomy rules:
+    //   - Elbows ONLY bend backward (toward the spine/behind the body)
+    //   - Knees ONLY bend forward (toward the front of the body)
+    //   - In 2D side view: "backward" for elbows = positive Y (down/back)
+    //     "forward" for knees = negative X (in front of hips)
     let rArmTarget: V2, lArmTarget: V2;
     let rLegTarget: V2, lLegTarget: V2;
 
     if (onGround) {
-      // Walking: arms swing opposite to legs, elbows stay slightly bent backward
       const wk = walkPhase;
-      // Arms swing forward/back with slight downward bias (natural hang)
-      rArmTarget = { x: 6 + Math.sin(wk) * 5, y: 4 + Math.cos(wk) * 2 };
-      lArmTarget = { x: -6 - Math.sin(wk) * 5, y: 4 - Math.cos(wk) * 2 };
-      // Legs: feet plant below hips, stride forward/back
-      rLegTarget = { x: 3 + Math.sin(wk) * 7, y: 22 };
-      lLegTarget = { x: -3 - Math.sin(wk) * 7, y: 22 };
+      // Arms: hang down with slight swing, targets BELOW and slightly in front/behind shoulders
+      rArmTarget = { x: 4 + Math.sin(wk) * 4, y: 6 + Math.abs(Math.cos(wk)) * 2 };
+      lArmTarget = { x: -4 - Math.sin(wk) * 4, y: 6 + Math.abs(Math.cos(wk + Math.PI)) * 2 };
+      // Legs: feet directly below hips, stride forward/back
+      rLegTarget = { x: 2.5 + Math.sin(wk) * 6, y: 20 };
+      lLegTarget = { x: -2.5 - Math.sin(wk) * 6, y: 20 };
     } else if (webs.length > 0) {
-      // Swinging: reaching arm extends toward anchor, other arm trails
+      // Swinging: arm reaches toward web anchor
       const w0 = webs[0];
       const rDir = Math.atan2(w0.anchor.y - py, w0.anchor.x - px) - bodyRot;
-      rArmTarget = { x: Math.cos(rDir) * 18, y: Math.sin(rDir) * 18 };
+      rArmTarget = { x: Math.cos(rDir) * 16, y: Math.sin(rDir) * 16 };
 
       if (webs.length >= 2) {
         const w1 = webs[1];
         const lDir = Math.atan2(w1.anchor.y - py, w1.anchor.x - px) - bodyRot;
-        lArmTarget = { x: Math.cos(lDir) * 18, y: Math.sin(lDir) * 18 };
+        lArmTarget = { x: Math.cos(lDir) * 16, y: Math.sin(lDir) * 16 };
       } else {
-        // Free arm: relaxed trailing position (slightly behind and below)
-        lArmTarget = { x: -8 + Math.sin(swingPhase * 0.8) * 3, y: 6 + Math.cos(swingPhase) * 3 };
+        // Free arm trails behind and below (relaxed)
+        lArmTarget = { x: -6, y: 8 + Math.sin(swingPhase * 0.7) * 3 };
       }
 
-      // Legs: knees bend forward, feet trail behind body during swing
-      const phase = swingPhase * 0.6;
-      rLegTarget = { x: -2 + Math.sin(phase) * 4, y: 20 + Math.cos(phase) * 3 };
-      lLegTarget = { x: -4 + Math.sin(phase + 0.8) * 3, y: 22 + Math.cos(phase + 0.8) * 2 };
+      // Legs: tucked up and slightly behind during swing (knees forward)
+      const sp = swingPhase * 0.5;
+      rLegTarget = { x: -1 + Math.sin(sp) * 3, y: 16 + Math.cos(sp) * 2 };
+      lLegTarget = { x: -3 + Math.sin(sp + 1) * 2, y: 18 + Math.cos(sp + 1) * 2 };
     } else {
-      // Freefall: arms up and out (reaching), legs slightly tucked
-      rArmTarget = { x: 10, y: -10 };
-      lArmTarget = { x: -10, y: -10 };
-      rLegTarget = { x: 3, y: 20 };
-      lLegTarget = { x: -3, y: 20 };
+      // Freefall: arms up and out, legs slightly apart and below
+      rArmTarget = { x: 10, y: -6 };
+      lArmTarget = { x: -10, y: -6 };
+      rLegTarget = { x: 4, y: 18 };
+      lLegTarget = { x: -4, y: 18 };
     }
 
-    // Solve IK with correct bend directions:
-    // Arms: elbows bend BACKWARD (away from body front)
-    //   Right arm elbow bends in -Y direction (bendDir = -1 makes elbow go "up/back")
-    //   Left arm elbow bends in +Y direction (bendDir = 1 makes elbow go "up/back")
-    // Legs: knees bend FORWARD
-    //   Right leg knee bends forward (bendDir = -1)
-    //   Left leg knee bends forward (bendDir = 1)
-    const rArm = solveIK2Bone(rShoulder, rArmTarget, upperArm, forearm, -1);
-    const lArm = solveIK2Bone(lShoulder, lArmTarget, upperArm, forearm, 1);
-    const rLeg = solveIK2Bone(rHip, rLegTarget, thigh, shin, 1);
-    const lLeg = solveIK2Bone(lHip, lLegTarget, thigh, shin, -1);
+    // ─── Shoulder constraints: prevent criss-cross ───
+    // Right arm cannot reach past the body's left side (target.x clamped >= shoulder.x - 2)
+    // Left arm cannot reach past the body's right side (target.x clamped <= shoulder.x + 2)
+    // Also clamp angle from shoulder to target within anatomical range:
+    //   Right shoulder: -150° to +90° from horizontal (can't wrap behind back)
+    //   Left shoulder: +90° to +330° (same constraint, mirrored)
+    const clampArmTarget = (shoulder: V2, target: V2, isRight: boolean): V2 => {
+      let tx = target.x, ty = target.y;
+      // Prevent crossing midline
+      if (isRight) {
+        tx = Math.max(shoulder.x - 3, tx); // right arm can't go far left of center
+      } else {
+        tx = Math.min(shoulder.x + 3, tx); // left arm can't go far right of center
+      }
+      // Clamp reach angle from shoulder
+      const dx = tx - shoulder.x;
+      const dy = ty - shoulder.y;
+      const angle = Math.atan2(dy, dx);
+      const dist = Math.sqrt(dx * dx + dy * dy);
+      // Right arm: valid range is roughly -2.6 rad to +1.6 rad (above head to behind/below)
+      // Left arm: valid range is roughly +1.5 rad to +5.8 rad (mirrored)
+      let clampedAngle = angle;
+      if (isRight) {
+        clampedAngle = Math.max(-2.6, Math.min(1.6, angle));
+      } else {
+        // Left arm: flip logic. Valid range is roughly 1.5 to PI, and -PI to -0.4
+        if (angle > 0 && angle < 1.5) clampedAngle = 1.5;
+        if (angle < 0 && angle > -0.4) clampedAngle = -0.4;
+      }
+      return { x: shoulder.x + Math.cos(clampedAngle) * dist, y: shoulder.y + Math.sin(clampedAngle) * dist };
+    };
+
+    rArmTarget = clampArmTarget(rShoulder, rArmTarget, true);
+    lArmTarget = clampArmTarget(lShoulder, lArmTarget, false);
+
+    // Solve IK with correct bend directions
+    const rArm = solveIK2Bone(rShoulder, rArmTarget, upperArm, forearm, 1);
+    const lArm = solveIK2Bone(lShoulder, lArmTarget, upperArm, forearm, -1);
+    const rLeg = solveIK2Bone(rHip, rLegTarget, thigh, shin, -1);
+    const lLeg = solveIK2Bone(lHip, lLegTarget, thigh, shin, 1);
 
     // ─── Rendering ───
 
@@ -1386,18 +1461,20 @@ export default function Home() {
     }
 
     // ─── Street (scrolls with camera) ───
-    const scrollOffset = state.camX % 60; // repeating tile offset
 
     // Sidewalk
     ctx.fillStyle = "#1a1a25";
     ctx.fillRect(0, groundY, zw, GROUND_Y_OFFSET);
-    // Sidewalk texture (scrolling lines)
+    // Sidewalk texture (fixed in world space - panel joints)
     ctx.strokeStyle = "rgba(255,255,255,0.03)";
     ctx.lineWidth = 1;
-    for (let sx = -scrollOffset; sx < zw + 60; sx += 30) {
+    const sidewalkTile = 30;
+    const firstSidewalkTile = Math.floor(state.camX / sidewalkTile) * sidewalkTile;
+    for (let worldSX = firstSidewalkTile; worldSX < state.camX + zw + sidewalkTile; worldSX += sidewalkTile) {
+      const screenSX = worldSX - state.camX;
       ctx.beginPath();
-      ctx.moveTo(sx, groundY + 5);
-      ctx.lineTo(sx, groundY + 18);
+      ctx.moveTo(screenSX, groundY + 5);
+      ctx.lineTo(screenSX, groundY + 18);
       ctx.stroke();
     }
     // Curb (multi-pass)
@@ -1410,16 +1487,18 @@ export default function Home() {
     // Road
     ctx.fillStyle = "#111118";
     ctx.fillRect(0, groundY + 20, zw, GROUND_Y_OFFSET - 20);
-    // Road texture (static asphalt grain - no movement)
+    // Road texture (static grain - fixed in world space, scrolls with camera like buildings do)
     ctx.fillStyle = "rgba(255,255,255,0.015)";
-    const roadTexOffset = state.camX % 45;
-    for (let rx = -roadTexOffset; rx < zw + 45; rx += 45) {
-      // World-anchored position for stable pattern
-      const worldRx = rx + state.camX;
-      const yOff1 = Math.abs((worldRx * 7) % 7);
-      const yOff2 = Math.abs((worldRx * 5) % 5);
-      ctx.fillRect(rx, groundY + 25 + yOff1, 12, 1.5);
-      ctx.fillRect(rx + 15, groundY + 40 + yOff2, 8, 1);
+    // Tile the road marks at fixed world positions, only draw those visible on screen
+    const roadTileSize = 45;
+    const firstTile = Math.floor(state.camX / roadTileSize) * roadTileSize;
+    for (let worldX = firstTile; worldX < state.camX + zw + roadTileSize; worldX += roadTileSize) {
+      const screenX = worldX - state.camX;
+      // Use worldX for deterministic Y offsets (same mark always at same spot)
+      const yOff1 = Math.abs(Math.sin(worldX * 0.37)) * 6;
+      const yOff2 = Math.abs(Math.sin(worldX * 0.53)) * 5;
+      ctx.fillRect(screenX, groundY + 25 + yOff1, 12, 1.5);
+      ctx.fillRect(screenX + 15, groundY + 40 + yOff2, 8, 1);
     }
     // Dashed center line (scrolling)
     ctx.strokeStyle = "#ffcc00";
