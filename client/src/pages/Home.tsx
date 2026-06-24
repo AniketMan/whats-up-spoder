@@ -71,7 +71,7 @@ const sfx = new SFX();
 
 interface V2 { x: number; y: number; }
 
-interface WebLine { anchor: V2; ropeLen: number; age: number; hand: "right" | "left"; }
+interface WebLine { anchor: V2; ropeLen: number; initialLen: number; age: number; hand: "right" | "left"; }
 
 interface Building {
   x: number; w: number; h: number;
@@ -147,9 +147,9 @@ const JUMP_VY = -500;
 const DOUBLE_TAP_MS = 250;
 const ZOOM = 1.65;
 const MAX_GAP = 120; // Tighter gaps for denser city feel
-const MIN_BUILDING_H = 450; // Base height for tall buildings (proper NYC scale)
-const MAX_BUILDING_H = 1000; // Tall skyscrapers — Manhattan scale
-const SHORT_BUILDING_H = 100; // Short buildings (diners, laundromats, corner stores)
+const MIN_BUILDING_H = 700; // Base height for tall buildings (proper NYC scale)
+const MAX_BUILDING_H = 1800; // Tall skyscrapers — Manhattan scale (must be tall enough for full swing arcs)
+const SHORT_BUILDING_H = 250; // Short buildings (diners, laundromats, corner stores) — still taller than swing radius
 
 const MARVEL_BUILDINGS: { name: string; type: "marvel"; minW: number; minH: number; color: string; accent: string; desc: string }[] = [
   { name: "FISK TOWER", type: "marvel", minW: 160, minH: 600, color: "#1a1a2a", accent: "#8b7355", desc: "brutalist" },
@@ -337,17 +337,17 @@ function generateCity(
       let w: number, h: number;
       switch (type) {
         case "skyscraper": w = 80 + r() * 120; h = MIN_BUILDING_H + r() * (MAX_BUILDING_H - MIN_BUILDING_H); break;
-        case "brownstone": w = 50 + r() * 35; h = 280 + r() * 150; break;
-        case "bodega": w = 35 + r() * 25; h = SHORT_BUILDING_H + r() * 50; break;
-        case "glass": w = 100 + r() * 100; h = MIN_BUILDING_H + r() * 500; break;
-        case "brick": w = 60 + r() * 60; h = MIN_BUILDING_H + r() * 300; break;
-        case "church": w = 70 + r() * 40; h = 300 + r() * 150; break;
-        case "diner": w = 45 + r() * 25; h = SHORT_BUILDING_H + r() * 40; break;
-        case "walkup": w = 45 + r() * 30; h = 280 + r() * 200; break;
-        case "laundromat": w = 50 + r() * 30; h = SHORT_BUILDING_H + r() * 40; break;
-        case "shop": w = 35 + r() * 25; h = SHORT_BUILDING_H + r() * 45; break;
-        case "pharmacy": w = 45 + r() * 25; h = SHORT_BUILDING_H + r() * 40; break;
-        case "parking": w = 100 + r() * 60; h = 200 + r() * 150; break;
+        case "brownstone": w = 50 + r() * 35; h = 450 + r() * 250; break;
+        case "bodega": w = 35 + r() * 25; h = SHORT_BUILDING_H + r() * 100; break;
+        case "glass": w = 100 + r() * 100; h = MIN_BUILDING_H + r() * 800; break;
+        case "brick": w = 60 + r() * 60; h = MIN_BUILDING_H + r() * 500; break;
+        case "church": w = 70 + r() * 40; h = 450 + r() * 200; break;
+        case "diner": w = 45 + r() * 25; h = SHORT_BUILDING_H + r() * 80; break;
+        case "walkup": w = 45 + r() * 30; h = 450 + r() * 300; break;
+        case "laundromat": w = 50 + r() * 30; h = SHORT_BUILDING_H + r() * 80; break;
+        case "shop": w = 35 + r() * 25; h = SHORT_BUILDING_H + r() * 90; break;
+        case "pharmacy": w = 45 + r() * 25; h = SHORT_BUILDING_H + r() * 80; break;
+        case "parking": w = 100 + r() * 60; h = 350 + r() * 200; break;
         default: w = 80; h = MIN_BUILDING_H; break;
       }
 
@@ -756,8 +756,11 @@ export default function Home() {
         }
         // else: rope has slack, no constraint applied (character falls freely)
 
-        // No reel-in: rope length stays fixed once set.
-        // The swing arc is purely determined by initial rope length + gravity (natural pendulum).
+        // Reel-in: slowly shorten rope at 3px/s until it reaches 75% of initial length
+        const reelTarget = web.initialLen * 0.75;
+        if (web.ropeLen > reelTarget) {
+          web.ropeLen = Math.max(reelTarget, web.ropeLen - 3 * dt);
+        }
       }
 
       state.onGround = false;
@@ -2829,7 +2832,7 @@ export default function Home() {
       // Assign hand: use whichever hand is NOT already holding a web
       const usedHands = state.webs.map(w => w.hand);
       const hand: "right" | "left" = usedHands.includes("right") ? "left" : "right";
-      state.webs.push({ anchor: grapple, ropeLen: dist, age: 0, hand });
+      state.webs.push({ anchor: grapple, ropeLen: dist, initialLen: dist, age: 0, hand });
 
       // Dive boost: if player armed the boost by releasing at apex and has fallen significantly,
       // reward with a speed multiplier on this swing. More fall distance = more boost.
