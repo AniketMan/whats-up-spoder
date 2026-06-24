@@ -71,7 +71,7 @@ const sfx = new SFX();
 
 interface V2 { x: number; y: number; }
 
-interface WebLine { anchor: V2; ropeLen: number; reelTarget: number; age: number; hand: "right" | "left"; }
+interface WebLine { anchor: V2; ropeLen: number; age: number; hand: "right" | "left"; }
 
 interface Building {
   x: number; w: number; h: number;
@@ -138,9 +138,9 @@ const JUMP_VY = -500;
 const DOUBLE_TAP_MS = 250;
 const ZOOM = 1.65;
 const MAX_GAP = 120; // Tighter gaps for denser city feel
-const MIN_BUILDING_H = 280; // Base height for tall buildings
-const MAX_BUILDING_H = 700; // Taller skyscrapers for more variety
-const SHORT_BUILDING_H = 60; // Short buildings (diners, laundromats, corner stores)
+const MIN_BUILDING_H = 450; // Base height for tall buildings (proper NYC scale)
+const MAX_BUILDING_H = 1000; // Tall skyscrapers — Manhattan scale
+const SHORT_BUILDING_H = 100; // Short buildings (diners, laundromats, corner stores)
 
 const MARVEL_BUILDINGS: { name: string; type: "marvel"; minW: number; minH: number; color: string; accent: string; desc: string }[] = [
   { name: "FISK TOWER", type: "marvel", minW: 160, minH: 600, color: "#1a1a2a", accent: "#8b7355", desc: "brutalist" },
@@ -222,13 +222,13 @@ function generateCity(
   const buildings = [...existing.buildings];
   const streetProps = [...existing.streetProps];
 
-  // Building type distribution: mix of tall and short for real NYC feel
-  // ~40% tall (skyscraper, glass, brick), ~30% medium (brownstone, walkup, church), ~30% short (bodega, diner, laundromat, shop, pharmacy)
-  const buildingTypes: Building["type"][] = [
-    "skyscraper", "skyscraper", "glass", "glass", // tall
-    "brownstone", "walkup", "brick", "church", // medium
-    "bodega", "diner", "laundromat", "shop", "pharmacy", "bodega", "diner" // short (more frequent)
-  ];
+  // Building type distribution: NYC is mostly tall with occasional short ones
+  // ~55% tall (skyscraper, glass, brick), ~30% medium (brownstone, walkup, church), ~15% short (bodega, diner, laundromat, shop, pharmacy)
+  const tallTypes: Building["type"][] = ["skyscraper", "skyscraper", "skyscraper", "glass", "glass", "brick"];
+  const medTypes: Building["type"][] = ["brownstone", "walkup", "church"];
+  const shortTypes: Building["type"][] = ["bodega", "diner", "laundromat", "shop", "pharmacy"];
+  let lastWasShort = false; // prevent consecutive short buildings
+  const buildingTypes: Building["type"][] = tallTypes; // placeholder for type inference
   const buildingColors: Record<string, string[]> = {
     skyscraper: ["#1a1a2e", "#16213e", "#0f3460"],
     brownstone: ["#4a3020", "#5a3a2a", "#3a2515"],
@@ -273,23 +273,35 @@ function generateCity(
         roofStyle: Math.floor(r() * 4),
       };
     } else {
-      const type = buildingTypes[Math.floor(r() * buildingTypes.length)];
+      // Pick type with distribution: 55% tall, 30% medium, 15% short (never consecutive short)
+      let type: Building["type"];
+      const typeRoll = r();
+      if (lastWasShort || typeRoll < 0.55) {
+        type = tallTypes[Math.floor(r() * tallTypes.length)];
+        lastWasShort = false;
+      } else if (typeRoll < 0.85) {
+        type = medTypes[Math.floor(r() * medTypes.length)];
+        lastWasShort = false;
+      } else {
+        type = shortTypes[Math.floor(r() * shortTypes.length)];
+        lastWasShort = true;
+      }
       const colors = buildingColors[type];
       const color = colors[Math.floor(r() * colors.length)];
 
       let w: number, h: number;
       switch (type) {
         case "skyscraper": w = 100 + r() * 80; h = MIN_BUILDING_H + r() * (MAX_BUILDING_H - MIN_BUILDING_H); break;
-        case "brownstone": w = 60 + r() * 40; h = 180 + r() * 100; break;
-        case "bodega": w = 45 + r() * 30; h = SHORT_BUILDING_H + r() * 40; break;
-        case "glass": w = 90 + r() * 70; h = MIN_BUILDING_H + r() * 400; break;
-        case "brick": w = 70 + r() * 50; h = MIN_BUILDING_H + r() * 200; break;
-        case "church": w = 80 + r() * 30; h = 200 + r() * 120; break;
-        case "diner": w = 55 + r() * 30; h = SHORT_BUILDING_H + r() * 25; break;
-        case "walkup": w = 55 + r() * 35; h = 180 + r() * 140; break;
-        case "laundromat": w = 60 + r() * 35; h = SHORT_BUILDING_H + r() * 30; break;
-        case "shop": w = 40 + r() * 30; h = SHORT_BUILDING_H + r() * 35; break;
-        case "pharmacy": w = 50 + r() * 30; h = SHORT_BUILDING_H + r() * 30; break;
+        case "brownstone": w = 60 + r() * 40; h = 280 + r() * 150; break;
+        case "bodega": w = 45 + r() * 30; h = SHORT_BUILDING_H + r() * 50; break;
+        case "glass": w = 90 + r() * 70; h = MIN_BUILDING_H + r() * 500; break;
+        case "brick": w = 70 + r() * 50; h = MIN_BUILDING_H + r() * 300; break;
+        case "church": w = 80 + r() * 30; h = 300 + r() * 150; break;
+        case "diner": w = 55 + r() * 30; h = SHORT_BUILDING_H + r() * 40; break;
+        case "walkup": w = 55 + r() * 35; h = 280 + r() * 200; break;
+        case "laundromat": w = 60 + r() * 35; h = SHORT_BUILDING_H + r() * 40; break;
+        case "shop": w = 40 + r() * 30; h = SHORT_BUILDING_H + r() * 45; break;
+        case "pharmacy": w = 50 + r() * 30; h = SHORT_BUILDING_H + r() * 40; break;
         default: w = 80; h = MIN_BUILDING_H; break;
       }
 
@@ -505,7 +517,7 @@ export default function Home() {
     const city = generateCity(-200, 3000, { buildings: [], streetProps: [] }, usedMarvel);
 
     stateRef.current = {
-      px: 200, py: canvas.height / ZOOM - GROUND_Y_OFFSET - 30, // on ground (groundY - feetOffset)
+      px: 200, py: (canvas.height / (window.devicePixelRatio || 1)) / ZOOM - GROUND_Y_OFFSET - 30, // on ground (groundY - feetOffset)
       vx: 250, vy: 0,
       webs: [],
       onGround: true,
@@ -527,13 +539,13 @@ export default function Home() {
   }, []);
 
   const findGrapple = useCallback((state: GameState, canvas: HTMLCanvasElement): V2 | null => {
-    const groundY = canvas.height / ZOOM - GROUND_Y_OFFSET;
+    const groundY = (canvas.height / (window.devicePixelRatio || 1)) / ZOOM - GROUND_Y_OFFSET;
     let best: V2 | null = null;
     let bestScore = -Infinity;
 
     for (const b of state.buildings) {
       const screenBx = b.x - state.camX;
-      if (screenBx + b.w < -200 || screenBx > canvas.width / ZOOM + 300) continue;
+      if (screenBx + b.w < -200 || screenBx > (canvas.width / (window.devicePixelRatio || 1)) / ZOOM + 300) continue;
 
       const roofY = groundY - b.h;
       const points: V2[] = [
@@ -593,7 +605,7 @@ export default function Home() {
     dt = Math.min(dt, 0.033);
     state.time += dt;
 
-    const groundY = canvas.height / ZOOM - GROUND_Y_OFFSET;
+    const groundY = (canvas.height / (window.devicePixelRatio || 1)) / ZOOM - GROUND_Y_OFFSET;
 
     // Gravity
     if (!state.onGround) {
@@ -641,12 +653,8 @@ export default function Home() {
         }
         // else: rope has slack, no constraint applied (character falls freely)
 
-        // Reel-in: gradually shorten rope toward reelTarget
-        // This pulls the player UP toward the anchor, building swing momentum
-        const reelSpeed = 300; // pixels per second of rope shortening
-        if (web.ropeLen > web.reelTarget) {
-          web.ropeLen = Math.max(web.reelTarget, web.ropeLen - reelSpeed * dt);
-        }
+        // No reel-in: rope length stays fixed once set.
+        // The swing arc is purely determined by initial rope length + gravity (natural pendulum).
       }
 
       state.onGround = false;
@@ -735,7 +743,7 @@ export default function Home() {
     if (state.py < 10) { state.py = 10; state.vy = Math.abs(state.vy) * 0.1; }
 
     // Camera (zoomed in, follows with lead)
-    const targetCamX = state.px - (canvas.width / ZOOM) * 0.3;
+    const targetCamX = state.px - ((canvas.width / (window.devicePixelRatio || 1)) / ZOOM) * 0.3;
     // camY disabled: buildings/ground render at fixed screen positions without camY offset
     // Vertical camera would require all scene elements to also subtract camY
     state.camY = 0;
@@ -761,7 +769,7 @@ export default function Home() {
 
     // ─── Traffic: spawn, move, cull ───
     // Spawn new traffic cars ahead of camera
-    const trafficViewRight = state.camX + canvas.width / ZOOM + 200;
+    const trafficViewRight = state.camX + (canvas.width / (window.devicePixelRatio || 1)) / ZOOM + 200;
     const trafficViewLeft = state.camX - 200;
     if (state.traffic.length < 12) {
       // Spawn from right side (near lane, moving right) or left side (far lane, moving left)
@@ -783,7 +791,7 @@ export default function Home() {
       car.x += car.vx * dt;
     }
     // Cull traffic that left the view
-    state.traffic = state.traffic.filter(c => c.x > state.camX - 400 && c.x < state.camX + canvas.width / ZOOM + 400);
+    state.traffic = state.traffic.filter(c => c.x > state.camX - 400 && c.x < state.camX + (canvas.width / (window.devicePixelRatio || 1)) / ZOOM + 400);
 
     // Cull behind camera
     state.buildings = state.buildings.filter(b => b.x + b.w > state.camX - 300);
@@ -1907,8 +1915,9 @@ export default function Home() {
     const state = stateRef.current;
     if (!canvas || !ctx || !state) return;
 
-    const w = canvas.width;
-    const h = canvas.height;
+    const dpr = window.devicePixelRatio || 1;
+    const w = canvas.width / dpr;
+    const h = canvas.height / dpr;
 
     // Clear
     ctx.clearRect(0, 0, w, h);
@@ -2215,9 +2224,18 @@ export default function Home() {
       const handX = handPos.x;
       const handY = handPos.y;
 
-      // Slight curve from HAND to anchor (minimal sag - taut rope)
-      const midX = (handX + ax) / 2;
-      const midY = (handY + ay) / 2 + 3 * Math.max(0, 1 - web.age * 3);
+      // Rope bending: sag based on slack (how much shorter the straight-line distance is vs ropeLen)
+      const straightDist = Math.sqrt((handX - ax) * (handX - ax) + (handY - ay) * (handY - ay));
+      const slack = Math.max(0, web.ropeLen - straightDist); // excess rope length
+      // Sag direction: gravity pulls the midpoint down, velocity pushes it sideways
+      const sagAmount = Math.min(slack * 0.6, 40); // cap visual sag
+      // Perpendicular to the rope direction for wind/velocity influence
+      const ropeDx = ax - handX;
+      const ropeDy = ay - handY;
+      const ropeAngle = Math.atan2(ropeDy, ropeDx);
+      // Sag control point: midpoint + gravity sag + slight velocity offset
+      const midX = (handX + ax) / 2 + Math.cos(ropeAngle + Math.PI / 2) * state.vx * 0.01;
+      const midY = (handY + ay) / 2 + sagAmount + 4; // always sags down (gravity)
 
       // Glow
       ctx.beginPath();
@@ -2240,7 +2258,7 @@ export default function Home() {
       ctx.beginPath(); ctx.arc(ax, ay, 2.5, 0, Math.PI * 2); ctx.fill();
     }
 
-    // ─── Spider-Man ───
+    // --- Spider-Man ---
     drawSpidey(ctx, state);
 
     // ─── Particles ───
@@ -2471,9 +2489,7 @@ export default function Home() {
       // Assign hand: use whichever hand is NOT already holding a web
       const usedHands = state.webs.map(w => w.hand);
       const hand: "right" | "left" = usedHands.includes("right") ? "left" : "right";
-      // Reel target: shorten rope to 40% of initial length for upward momentum
-      const reelTarget = Math.max(ROPE_MIN, dist * 0.4);
-      state.webs.push({ anchor: grapple, ropeLen: dist, reelTarget, age: 0, hand });
+      state.webs.push({ anchor: grapple, ropeLen: dist, age: 0, hand });
       sfx.webShoot();
       for (let i = 0; i < 4; i++) {
         state.particles.push({
@@ -2489,7 +2505,15 @@ export default function Home() {
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const resize = () => { canvas.width = window.innerWidth; canvas.height = window.innerHeight; };
+    const resize = () => {
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = window.innerWidth * dpr;
+      canvas.height = window.innerHeight * dpr;
+      canvas.style.width = window.innerWidth + "px";
+      canvas.style.height = window.innerHeight + "px";
+      const ctx = canvas.getContext("2d");
+      if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
     resize();
     window.addEventListener("resize", resize);
     init();
