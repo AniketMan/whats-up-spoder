@@ -75,16 +75,20 @@ interface WebLine { anchor: V2; ropeLen: number; age: number; hand: "right" | "l
 
 interface Building {
   x: number; w: number; h: number;
-  type: "skyscraper" | "brownstone" | "bodega" | "glass" | "brick" | "church" | "diner" | "walkup" | "marvel" | "laundromat" | "shop" | "pharmacy";
+  type: "skyscraper" | "brownstone" | "bodega" | "glass" | "brick" | "church" | "diner" | "walkup" | "marvel" | "laundromat" | "shop" | "pharmacy" | "parking" | "landmark";
   marvelName?: string;
+  landmarkId?: string; // "empire_state" | "chrysler" | "times_square"
   color: string; accentColor: string;
   floors: number;
   hasFireEscape: boolean;
-  hasAwning: boolean; // storefront awning
+  hasAwning: boolean;
   awningColor: string;
+  hasDoorman: boolean;
+  groundFloor: "storefront" | "restaurant" | "garage" | "lobby" | "none";
   signText: string; signColor: string;
   windowStyle: number; // 0-3
   roofStyle: number; // 0-3
+  setbacks: number[]; // heights at which the building steps back (art deco style)
 }
 
 interface StreetProp {
@@ -152,6 +156,14 @@ const MARVEL_BUILDINGS: { name: string; type: "marvel"; minW: number; minH: numb
   { name: "FEAST CENTER", type: "marvel", minW: 90, minH: 280, color: "#1a2a2a", accent: "#66ccff", desc: "community" },
   { name: "RAVENCROFT", type: "marvel", minW: 150, minH: 500, color: "#0a0a1a", accent: "#9933cc", desc: "gothic" },
 ];
+
+// NYC Landmarks - unique one-off buildings with distinctive silhouettes
+const NYC_LANDMARKS: { id: string; name: string; w: number; h: number; color: string; accent: string }[] = [
+  { id: "empire_state", name: "EMPIRE STATE", w: 140, h: 1100, color: "#2a2a3a", accent: "#ffcc44" },
+  { id: "chrysler", name: "CHRYSLER", w: 110, h: 950, color: "#3a3a4a", accent: "#cccccc" },
+  { id: "times_square", name: "TIMES SQUARE", w: 180, h: 500, color: "#1a1a2a", accent: "#ff33ff" },
+];
+const usedLandmarks = new Set<string>();
 
 const NYC_SIGNS = [
   "TONY'S DELI", "QUEENS LAUNDRY", "99¢ DREAMS", "JADE PALACE",
@@ -224,8 +236,8 @@ function generateCity(
 
   // Building type distribution: NYC is mostly tall with occasional short ones
   // ~55% tall (skyscraper, glass, brick), ~30% medium (brownstone, walkup, church), ~15% short (bodega, diner, laundromat, shop, pharmacy)
-  const tallTypes: Building["type"][] = ["skyscraper", "skyscraper", "skyscraper", "glass", "glass", "brick"];
-  const medTypes: Building["type"][] = ["brownstone", "walkup", "church"];
+  const tallTypes: Building["type"][] = ["skyscraper", "skyscraper", "skyscraper", "glass", "glass", "brick", "parking"];
+  const medTypes: Building["type"][] = ["brownstone", "walkup", "church", "parking"];
   const shortTypes: Building["type"][] = ["bodega", "diner", "laundromat", "shop", "pharmacy"];
   let lastWasShort = false; // prevent consecutive short buildings
   const buildingTypes: Building["type"][] = tallTypes; // placeholder for type inference
@@ -241,18 +253,43 @@ function generateCity(
     laundromat: ["#2a2a3a", "#1a2a2a", "#3a2a2a"],
     shop: ["#2a1a2a", "#1a2a1a", "#2a2a1a"],
     pharmacy: ["#1a2a2a", "#2a1a2a", "#1a1a2a"],
+    parking: ["#2a2a2a", "#333333", "#1a1a1a"],
+    landmark: ["#1a1a2e", "#16213e", "#0f3460"],
   };
   const AWNING_COLORS = ["#cc3333", "#336633", "#333399", "#993333", "#339933", "#996633", "#663399"];
 
   let x = startX;
 
   while (x < endX) {
-    // Decide if this should be a Marvel building (rare, unique)
+    // Decide if this should be a Marvel building or NYC landmark (rare, unique)
     let bld: Building;
     const marvelChance = r();
     const availableMarvel = MARVEL_BUILDINGS.filter(m => !usedMarvel.has(m.name));
+    const availableLandmarks = NYC_LANDMARKS.filter(l => !usedLandmarks.has(l.id));
 
-    if (marvelChance < 0.18 && availableMarvel.length > 0) {
+    if (marvelChance < 0.08 && availableLandmarks.length > 0) {
+      // NYC Landmark building
+      const lm = availableLandmarks[Math.floor(r() * availableLandmarks.length)];
+      usedLandmarks.add(lm.id);
+      bld = {
+        x, w: lm.w, h: lm.h,
+        type: "landmark",
+        landmarkId: lm.id,
+        color: lm.color,
+        accentColor: lm.accent,
+        floors: Math.floor(lm.h / 35),
+        hasFireEscape: false,
+        hasAwning: false,
+        awningColor: "",
+        hasDoorman: true,
+        groundFloor: "lobby" as const,
+        signText: lm.name,
+        signColor: lm.accent,
+        windowStyle: Math.floor(r() * 4),
+        roofStyle: 0,
+        setbacks: lm.id === "empire_state" ? [lm.h * 0.5, lm.h * 0.7, lm.h * 0.85] : lm.id === "chrysler" ? [lm.h * 0.6, lm.h * 0.8] : [],
+      };
+    } else if (marvelChance < 0.25 && availableMarvel.length > 0) {
       const marvel = availableMarvel[Math.floor(r() * availableMarvel.length)];
       usedMarvel.add(marvel.name);
       const w = marvel.minW + r() * 40;
@@ -267,10 +304,13 @@ function generateCity(
         hasFireEscape: false,
         hasAwning: false,
         awningColor: "",
+        hasDoorman: true,
+        groundFloor: "lobby" as const,
         signText: marvel.name,
         signColor: marvel.accent,
         windowStyle: Math.floor(r() * 4),
         roofStyle: Math.floor(r() * 4),
+        setbacks: h > 500 ? [h * 0.6, h * 0.8] : [],
       };
     } else {
       // Pick type with distribution: 55% tall, 30% medium, 15% short (never consecutive short)
@@ -291,17 +331,18 @@ function generateCity(
 
       let w: number, h: number;
       switch (type) {
-        case "skyscraper": w = 100 + r() * 80; h = MIN_BUILDING_H + r() * (MAX_BUILDING_H - MIN_BUILDING_H); break;
-        case "brownstone": w = 60 + r() * 40; h = 280 + r() * 150; break;
-        case "bodega": w = 45 + r() * 30; h = SHORT_BUILDING_H + r() * 50; break;
-        case "glass": w = 90 + r() * 70; h = MIN_BUILDING_H + r() * 500; break;
-        case "brick": w = 70 + r() * 50; h = MIN_BUILDING_H + r() * 300; break;
-        case "church": w = 80 + r() * 30; h = 300 + r() * 150; break;
-        case "diner": w = 55 + r() * 30; h = SHORT_BUILDING_H + r() * 40; break;
-        case "walkup": w = 55 + r() * 35; h = 280 + r() * 200; break;
-        case "laundromat": w = 60 + r() * 35; h = SHORT_BUILDING_H + r() * 40; break;
-        case "shop": w = 40 + r() * 30; h = SHORT_BUILDING_H + r() * 45; break;
-        case "pharmacy": w = 50 + r() * 30; h = SHORT_BUILDING_H + r() * 40; break;
+        case "skyscraper": w = 80 + r() * 120; h = MIN_BUILDING_H + r() * (MAX_BUILDING_H - MIN_BUILDING_H); break;
+        case "brownstone": w = 50 + r() * 35; h = 280 + r() * 150; break;
+        case "bodega": w = 35 + r() * 25; h = SHORT_BUILDING_H + r() * 50; break;
+        case "glass": w = 100 + r() * 100; h = MIN_BUILDING_H + r() * 500; break;
+        case "brick": w = 60 + r() * 60; h = MIN_BUILDING_H + r() * 300; break;
+        case "church": w = 70 + r() * 40; h = 300 + r() * 150; break;
+        case "diner": w = 45 + r() * 25; h = SHORT_BUILDING_H + r() * 40; break;
+        case "walkup": w = 45 + r() * 30; h = 280 + r() * 200; break;
+        case "laundromat": w = 50 + r() * 30; h = SHORT_BUILDING_H + r() * 40; break;
+        case "shop": w = 35 + r() * 25; h = SHORT_BUILDING_H + r() * 45; break;
+        case "pharmacy": w = 45 + r() * 25; h = SHORT_BUILDING_H + r() * 40; break;
+        case "parking": w = 100 + r() * 60; h = 200 + r() * 150; break;
         default: w = 80; h = MIN_BUILDING_H; break;
       }
 
@@ -310,19 +351,36 @@ function generateCity(
 
       // Short buildings get awnings (storefronts)
       const isShort = ["bodega", "diner", "laundromat", "shop", "pharmacy"].includes(type);
-      const hasAwning = isShort && r() < 0.85; // 85% of short buildings have awnings
+      const hasAwning = isShort && r() < 0.85;
+      const isParking = type === "parking";
+
+      // Ground floor type
+      let groundFloor: Building["groundFloor"] = "none";
+      if (isShort) groundFloor = r() < 0.6 ? "storefront" : "restaurant";
+      else if (isParking) groundFloor = "garage";
+      else if (h > 500 && r() < 0.4) groundFloor = "lobby";
+
+      // Setbacks for tall buildings (art deco style)
+      let setbacks: number[] = [];
+      if (h > 600 && r() < 0.5) {
+        setbacks = [h * (0.55 + r() * 0.1)];
+        if (h > 800 && r() < 0.4) setbacks.push(h * (0.75 + r() * 0.1));
+      }
 
       bld = {
         x, w, h, type, color,
         accentColor: signColors[Math.floor(r() * signColors.length)],
         floors: Math.floor(h / 35),
-        hasFireEscape: r() < 0.5 && type !== "glass" && !isShort,
+        hasFireEscape: r() < 0.5 && type !== "glass" && !isShort && !isParking,
         hasAwning,
         awningColor: AWNING_COLORS[Math.floor(r() * AWNING_COLORS.length)],
+        hasDoorman: !isShort && !isParking && h > 400 && r() < 0.3,
+        groundFloor,
         signText: NYC_SIGNS[signIdx],
         signColor: signColors[Math.floor(r() * signColors.length)],
         windowStyle: Math.floor(r() * 4),
         roofStyle: Math.floor(r() * 4),
+        setbacks,
       };
     }
 
@@ -567,6 +625,27 @@ export default function Home() {
         points.push({ x: b.x + b.w / 2, y: roofY + b.h * 0.1 });
         points.push({ x: b.x + b.w - 5, y: roofY + b.h * 0.2 });
         points.push({ x: b.x + 5, y: roofY + b.h * 0.45 });
+        points.push({ x: b.x + b.w * 0.25, y: roofY + b.h * 0.15 });
+        points.push({ x: b.x + b.w * 0.75, y: roofY + b.h * 0.25 });
+      }
+
+      // Setback ledge anchors (art deco steps)
+      if (b.setbacks && b.setbacks.length > 0) {
+        for (const sbH of b.setbacks) {
+          const sbY = groundY - sbH;
+          points.push({ x: b.x + 10, y: sbY });
+          points.push({ x: b.x + b.w - 10, y: sbY });
+          points.push({ x: b.x + b.w / 2, y: sbY });
+        }
+      }
+
+      // Landmark-specific anchors
+      if (b.type === "landmark") {
+        // Extra points along the full height for very tall landmarks
+        for (let frac = 0.1; frac < 0.8; frac += 0.15) {
+          points.push({ x: b.x + b.w * 0.3, y: roofY + b.h * frac });
+          points.push({ x: b.x + b.w * 0.7, y: roofY + b.h * frac });
+        }
       }
 
       if (b.hasFireEscape) {
@@ -744,9 +823,12 @@ export default function Home() {
 
     // Camera (zoomed in, follows with lead)
     const targetCamX = state.px - ((canvas.width / (window.devicePixelRatio || 1)) / ZOOM) * 0.3;
-    // camY disabled: buildings/ground render at fixed screen positions without camY offset
-    // Vertical camera would require all scene elements to also subtract camY
-    state.camY = 0;
+    // Vertical camera: only track upward when player is above 35% of screen height
+    const zh_cam = (canvas.height / (window.devicePixelRatio || 1)) / ZOOM;
+    const groundY_cam = zh_cam - GROUND_Y_OFFSET;
+    const screenThreshold = groundY_cam * 0.35; // start tracking when player is above this world-Y
+    const targetCamY = state.py < screenThreshold ? state.py - screenThreshold : 0;
+    state.camY += (targetCamY - state.camY) * 2.5 * dt;
     state.camX += (targetCamX - state.camX) * 3.5 * dt;
 
     // Particles
@@ -969,69 +1051,137 @@ export default function Home() {
       }
     }
 
-    // ─── Storefront awning (short buildings) ───
-    if (b.hasAwning) {
-      const awningY = by + b.h - 28; // near bottom (street level)
+    // ─── Ground floor rendering (diverse storefronts, restaurants, garages, lobbies) ───
+    const gfY = by + b.h - 45; // ground floor zone (bottom 45px)
+    const gfH = 45;
+
+    if (b.groundFloor === "garage" || b.type === "parking") {
+      // Parking garage: striped gate, dark interior
+      ctx.fillStyle = "#111";
+      ctx.fillRect(bx + 4, gfY + 5, b.w - 8, gfH - 5);
+      // Horizontal stripes (yellow/black gate)
+      for (let sy = gfY + 8; sy < gfY + gfH - 2; sy += 6) {
+        ctx.fillStyle = sy % 12 < 6 ? "#ccaa00" : "#222";
+        ctx.fillRect(bx + 4, sy, b.w - 8, 3);
+      }
+      // "PARKING" sign
+      ctx.font = "bold 6px monospace";
+      ctx.fillStyle = "#ffcc00";
+      ctx.fillText("PARKING", bx + b.w / 2 - 18, gfY + 3);
+      // Gate outline
+      ctx.strokeStyle = "#444";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(bx + 4, gfY + 5, b.w - 8, gfH - 5);
+    } else if (b.groundFloor === "lobby") {
+      // Lobby: glass doors, marble-ish floor, canopy
+      const lobbyW = Math.min(b.w - 10, 50);
+      const lobbyX = bx + (b.w - lobbyW) / 2;
+      // Canopy
+      ctx.fillStyle = "#222";
+      ctx.fillRect(lobbyX - 5, gfY, lobbyW + 10, 4);
+      // Glass doors
+      ctx.fillStyle = "rgba(80,120,160,0.5)";
+      ctx.fillRect(lobbyX, gfY + 5, lobbyW, gfH - 8);
+      // Door frame
+      ctx.strokeStyle = "#888";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(lobbyX, gfY + 5, lobbyW, gfH - 8);
+      // Center divider
+      ctx.beginPath();
+      ctx.moveTo(lobbyX + lobbyW / 2, gfY + 5);
+      ctx.lineTo(lobbyX + lobbyW / 2, gfY + gfH - 3);
+      ctx.stroke();
+      // Interior light
+      const lobbyGlow = ctx.createLinearGradient(lobbyX, gfY + 5, lobbyX, gfY + gfH);
+      lobbyGlow.addColorStop(0, "rgba(255,220,150,0.2)");
+      lobbyGlow.addColorStop(1, "rgba(255,200,100,0.05)");
+      ctx.fillStyle = lobbyGlow;
+      ctx.fillRect(lobbyX, gfY + 5, lobbyW, gfH - 8);
+    } else if (b.groundFloor === "restaurant") {
+      // Restaurant: large window, warm interior, table silhouettes
+      ctx.fillStyle = "rgba(40,30,20,0.8)";
+      ctx.fillRect(bx + 4, gfY + 8, b.w - 8, gfH - 10);
+      // Warm interior glow
+      const restGlow = ctx.createLinearGradient(bx + 4, gfY + 8, bx + 4, gfY + gfH);
+      restGlow.addColorStop(0, "rgba(255,180,80,0.3)");
+      restGlow.addColorStop(1, "rgba(200,100,30,0.1)");
+      ctx.fillStyle = restGlow;
+      ctx.fillRect(bx + 4, gfY + 8, b.w - 8, gfH - 10);
+      // Table silhouettes
+      ctx.fillStyle = "rgba(0,0,0,0.4)";
+      for (let tx = bx + 10; tx < bx + b.w - 15; tx += 18) {
+        ctx.fillRect(tx, gfY + gfH - 14, 8, 2); // table top
+        ctx.fillRect(tx + 3, gfY + gfH - 12, 2, 8); // table leg
+      }
+      // Window frame
+      ctx.strokeStyle = "#333";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx + 4, gfY + 8, b.w - 8, gfH - 10);
+    } else if (b.groundFloor === "storefront" || b.hasAwning) {
+      // Storefront with awning
+      const awningY = gfY;
       const awningW = b.w - 6;
-      const awningH = 12;
-      // Awning body (trapezoid shape)
+      const awningH = 10;
       ctx.fillStyle = b.awningColor;
       ctx.beginPath();
       ctx.moveTo(bx + 3, awningY);
       ctx.lineTo(bx + 3 + awningW, awningY);
-      ctx.lineTo(bx + 3 + awningW - 4, awningY + awningH);
-      ctx.lineTo(bx + 7, awningY + awningH);
+      ctx.lineTo(bx + 3 + awningW - 3, awningY + awningH);
+      ctx.lineTo(bx + 6, awningY + awningH);
       ctx.closePath();
       ctx.fill();
-      // Awning stripes (alternating darker)
+      // Stripes
       ctx.strokeStyle = "rgba(0,0,0,0.3)";
-      ctx.lineWidth = 0.8;
-      const stripeCount = Math.floor(awningW / 8);
-      for (let s = 0; s < stripeCount; s++) {
+      ctx.lineWidth = 0.6;
+      for (let s = 0; s < Math.floor(awningW / 7); s++) {
         if (s % 2 === 0) continue;
-        const sx = bx + 3 + s * 8;
-        ctx.beginPath();
-        ctx.moveTo(sx, awningY);
-        ctx.lineTo(sx - 1, awningY + awningH);
-        ctx.stroke();
+        const sx = bx + 3 + s * 7;
+        ctx.beginPath(); ctx.moveTo(sx, awningY); ctx.lineTo(sx - 1, awningY + awningH); ctx.stroke();
       }
-      // Awning outline
-      ctx.strokeStyle = "#000";
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = "#000"; ctx.lineWidth = 0.8;
       ctx.beginPath();
-      ctx.moveTo(bx + 3, awningY);
-      ctx.lineTo(bx + 3 + awningW, awningY);
-      ctx.lineTo(bx + 3 + awningW - 4, awningY + awningH);
-      ctx.lineTo(bx + 7, awningY + awningH);
-      ctx.closePath();
-      ctx.stroke();
-      // Storefront window (large plate glass below awning)
+      ctx.moveTo(bx + 3, awningY); ctx.lineTo(bx + 3 + awningW, awningY);
+      ctx.lineTo(bx + 3 + awningW - 3, awningY + awningH); ctx.lineTo(bx + 6, awningY + awningH);
+      ctx.closePath(); ctx.stroke();
+      // Plate glass window below awning
       const sfWinY = awningY + awningH + 2;
-      const sfWinH = by + b.h - sfWinY - 4;
-      if (sfWinH > 5) {
+      const sfWinH = gfH - awningH - 5;
+      if (sfWinH > 4) {
         ctx.fillStyle = "rgba(60,80,100,0.6)";
-        ctx.fillRect(bx + 6, sfWinY, b.w - 12, sfWinH);
-        // Interior warm glow
-        const intGlow = ctx.createLinearGradient(bx + 6, sfWinY, bx + 6, sfWinY + sfWinH);
+        ctx.fillRect(bx + 5, sfWinY, b.w - 10, sfWinH);
+        const intGlow = ctx.createLinearGradient(bx + 5, sfWinY, bx + 5, sfWinY + sfWinH);
         intGlow.addColorStop(0, "rgba(255,200,100,0.15)");
         intGlow.addColorStop(1, "rgba(255,150,50,0.05)");
         ctx.fillStyle = intGlow;
-        ctx.fillRect(bx + 6, sfWinY, b.w - 12, sfWinH);
-        // Window outline
-        ctx.strokeStyle = "#222";
-        ctx.lineWidth = 0.8;
-        ctx.strokeRect(bx + 6, sfWinY, b.w - 12, sfWinH);
+        ctx.fillRect(bx + 5, sfWinY, b.w - 10, sfWinH);
+        ctx.strokeStyle = "#222"; ctx.lineWidth = 0.6;
+        ctx.strokeRect(bx + 5, sfWinY, b.w - 10, sfWinH);
       }
     }
 
-    // ─── Storefront sign for short buildings (above awning) ───
-    if (b.hasAwning && b.h <= 200) {
-      const storeSignY = by + 8;
-      ctx.font = "bold 7px monospace";
+    // ─── Doorman (tall buildings with lobbies) ───
+    if (b.hasDoorman) {
+      const dmX = bx + b.w / 2 + 28;
+      const dmY = by + b.h - 18;
+      // Body (dark uniform)
+      ctx.fillStyle = "#1a1a2a";
+      ctx.fillRect(dmX - 3, dmY, 6, 14);
+      // Head
+      ctx.fillStyle = "#dda";
+      ctx.beginPath(); ctx.arc(dmX, dmY - 2, 3, 0, Math.PI * 2); ctx.fill();
+      // Cap
+      ctx.fillStyle = "#333";
+      ctx.fillRect(dmX - 3, dmY - 5, 6, 3);
+    }
+
+    // ─── Storefront sign for short buildings ───
+    if ((b.groundFloor === "storefront" || b.groundFloor === "restaurant" || b.hasAwning) && b.h <= 200) {
+      const storeSignY = by + 6;
+      ctx.font = "bold 6px monospace";
       ctx.fillStyle = b.signColor;
       ctx.shadowColor = b.signColor;
-      ctx.shadowBlur = 6;
-      ctx.fillText(b.signText, bx + 5, storeSignY + 8);
+      ctx.shadowBlur = 5;
+      ctx.fillText(b.signText, bx + 4, storeSignY + 7);
       ctx.shadowBlur = 0;
     }
 
@@ -1201,6 +1351,138 @@ export default function Home() {
           ctx.lineTo(gx + 20, by + 30);
           ctx.stroke();
         }
+      }
+    }
+
+    // ─── Landmark building special features ───
+    if (b.type === "landmark" && b.landmarkId) {
+      // Setback rendering (art deco stepped silhouette)
+      if (b.setbacks.length > 0) {
+        for (let si = 0; si < b.setbacks.length; si++) {
+          const sbH = b.setbacks[si];
+          const sbY = by + b.h - sbH;
+          const inset = (si + 1) * 12;
+          // Stepped ledge
+          ctx.fillStyle = b.color;
+          ctx.fillRect(bx + inset, sbY, b.w - inset * 2, 4);
+          ctx.strokeStyle = "#000"; ctx.lineWidth = 1;
+          ctx.strokeRect(bx + inset, sbY, b.w - inset * 2, 4);
+        }
+      }
+
+      if (b.landmarkId === "empire_state") {
+        // Art deco crown + antenna spire
+        const spireBase = by + 20;
+        // Antenna
+        ctx.strokeStyle = "#888"; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(bx + b.w / 2, spireBase); ctx.lineTo(bx + b.w / 2, by - 60); ctx.stroke();
+        // Blinking red light at tip
+        if (Math.sin(time * 2.5) > 0) {
+          ctx.fillStyle = "#ff0000";
+          ctx.beginPath(); ctx.arc(bx + b.w / 2, by - 60, 3, 0, Math.PI * 2); ctx.fill();
+        }
+        // Crown (tapered top section)
+        ctx.fillStyle = "#3a3a4a";
+        ctx.beginPath();
+        ctx.moveTo(bx + 20, spireBase);
+        ctx.lineTo(bx + b.w / 2 - 8, by);
+        ctx.lineTo(bx + b.w / 2 + 8, by);
+        ctx.lineTo(bx + b.w - 20, spireBase);
+        ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = "#000"; ctx.lineWidth = 1.5; ctx.stroke();
+        // Horizontal art deco bands
+        ctx.strokeStyle = b.accentColor; ctx.lineWidth = 1;
+        for (let band = by + 40; band < by + b.h * 0.4; band += 30) {
+          ctx.beginPath(); ctx.moveTo(bx + 5, band); ctx.lineTo(bx + b.w - 5, band); ctx.stroke();
+        }
+        // Name
+        ctx.font = "bold 10px monospace";
+        ctx.fillStyle = b.accentColor;
+        ctx.shadowColor = b.accentColor; ctx.shadowBlur = 10;
+        ctx.fillText("EMPIRE STATE", bx + 10, by + b.h * 0.5);
+        ctx.shadowBlur = 0;
+      } else if (b.landmarkId === "chrysler") {
+        // Art deco sunburst crown (triangular arches)
+        const crownY = by;
+        const crownH = 50;
+        // Stainless steel triangular arches
+        ctx.fillStyle = "#aaaacc";
+        for (let arch = 0; arch < 5; arch++) {
+          const archW = b.w * (0.8 - arch * 0.12);
+          const archX = bx + (b.w - archW) / 2;
+          const archY = crownY + arch * 8;
+          ctx.beginPath();
+          ctx.moveTo(archX, archY + crownH - arch * 8);
+          ctx.lineTo(archX + archW / 2, archY);
+          ctx.lineTo(archX + archW, archY + crownH - arch * 8);
+          ctx.closePath();
+          ctx.globalAlpha = 0.3 + arch * 0.1;
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        // Spire
+        ctx.strokeStyle = "#ccc"; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(bx + b.w / 2, crownY); ctx.lineTo(bx + b.w / 2, crownY - 40); ctx.stroke();
+        // Eagle gargoyles (simplified)
+        for (let side = 0; side < 2; side++) {
+          const ex = side === 0 ? bx + 10 : bx + b.w - 18;
+          ctx.fillStyle = "#888";
+          ctx.beginPath();
+          ctx.moveTo(ex, crownY + crownH + 5);
+          ctx.lineTo(ex + 4, crownY + crownH - 5);
+          ctx.lineTo(ex + 8, crownY + crownH + 5);
+          ctx.closePath(); ctx.fill();
+        }
+        // Name
+        ctx.font = "bold 9px monospace";
+        ctx.fillStyle = "#ddd";
+        ctx.shadowColor = "#fff"; ctx.shadowBlur = 6;
+        ctx.fillText("CHRYSLER", bx + b.w / 2 - 22, by + b.h * 0.4);
+        ctx.shadowBlur = 0;
+      } else if (b.landmarkId === "times_square") {
+        // LED billboards covering the facade
+        const billboardColors = ["#ff0066", "#00ccff", "#ffcc00", "#33ff66", "#ff33ff", "#ff6600"];
+        const rng2 = sr(Math.floor(b.x * 3.7));
+        for (let bby = by + 20; bby < by + b.h - 60; bby += 40 + rng2() * 30) {
+          const bbW = 30 + rng2() * (b.w - 50);
+          const bbX = bx + 5 + rng2() * (b.w - bbW - 10);
+          const bbH = 25 + rng2() * 20;
+          const bbColor = billboardColors[Math.floor(rng2() * billboardColors.length)];
+          // Billboard glow
+          ctx.fillStyle = bbColor;
+          ctx.globalAlpha = 0.6;
+          ctx.fillRect(bbX, bby, bbW, bbH);
+          ctx.globalAlpha = 1;
+          // Bright center
+          ctx.fillStyle = bbColor;
+          ctx.globalAlpha = 0.9;
+          ctx.fillRect(bbX + 2, bby + 2, bbW - 4, bbH - 4);
+          ctx.globalAlpha = 1;
+          // Random "ad" text
+          ctx.font = "bold 7px monospace";
+          ctx.fillStyle = "#fff";
+          const ads = ["BROADWAY", "COCA-COLA", "SAMSUNG", "NEWS", "LIVE", "NYC", "SHOW"];
+          ctx.fillText(ads[Math.floor(rng2() * ads.length)], bbX + 4, bby + bbH / 2 + 3);
+        }
+        // Scrolling ticker at bottom
+        ctx.fillStyle = "#111";
+        ctx.fillRect(bx, by + b.h - 55, b.w, 12);
+        ctx.font = "bold 5px monospace";
+        ctx.fillStyle = "#ffcc00";
+        ctx.fillText("BREAKING NEWS \u2022 SPIDER-MAN SPOTTED IN MIDTOWN \u2022", bx + 3, by + b.h - 47);
+      }
+    }
+
+    // ─── Setback rendering for non-landmark buildings ───
+    if (b.type !== "landmark" && b.setbacks.length > 0) {
+      for (let si = 0; si < b.setbacks.length; si++) {
+        const sbH = b.setbacks[si];
+        const sbY = by + b.h - sbH;
+        const inset = (si + 1) * 10;
+        ctx.fillStyle = b.color;
+        ctx.fillRect(bx + inset, sbY - 2, b.w - inset * 2, 4);
+        ctx.strokeStyle = "rgba(0,0,0,0.5)"; ctx.lineWidth = 0.8;
+        ctx.strokeRect(bx + inset, sbY - 2, b.w - inset * 2, 4);
       }
     }
 
@@ -1928,7 +2210,7 @@ export default function Home() {
 
     const zw = w / ZOOM;
     const zh = h / ZOOM;
-    const groundY = zh - GROUND_Y_OFFSET;
+    const groundY = zh - GROUND_Y_OFFSET - state.camY;
 
     // ─── Sky ───
     const sky = ctx.createLinearGradient(0, 0, 0, zh);
@@ -2324,7 +2606,7 @@ export default function Home() {
     if (debugRef.current) {
       ctx.save();
       ctx.scale(ZOOM, ZOOM);
-      const dbgGroundY = (h / ZOOM) - GROUND_Y_OFFSET;
+      const dbgGroundY = (h / ZOOM) - GROUND_Y_OFFSET - state.camY;
 
       // Ground line (bright green)
       ctx.strokeStyle = "#00ff00";
@@ -2361,6 +2643,24 @@ export default function Home() {
           points.push({ x: b.x + b.w / 2, y: roofY + b.h * 0.1 });
           points.push({ x: b.x + b.w - 5, y: roofY + b.h * 0.2 });
           points.push({ x: b.x + 5, y: roofY + b.h * 0.45 });
+          points.push({ x: b.x + b.w * 0.25, y: roofY + b.h * 0.15 });
+          points.push({ x: b.x + b.w * 0.75, y: roofY + b.h * 0.25 });
+        }
+        // Setback ledge anchors
+        if (b.setbacks && b.setbacks.length > 0) {
+          for (const sbH of b.setbacks) {
+            const sbY = dbgGroundY - sbH;
+            points.push({ x: b.x + 10, y: sbY });
+            points.push({ x: b.x + b.w - 10, y: sbY });
+            points.push({ x: b.x + b.w / 2, y: sbY });
+          }
+        }
+        // Landmark-specific anchors
+        if (b.type === "landmark") {
+          for (let frac = 0.1; frac < 0.8; frac += 0.15) {
+            points.push({ x: b.x + b.w * 0.3, y: roofY + b.h * frac });
+            points.push({ x: b.x + b.w * 0.7, y: roofY + b.h * frac });
+          }
         }
         if (b.hasFireEscape) {
           for (let fy = 0.12; fy < 0.6; fy += 0.12) {
