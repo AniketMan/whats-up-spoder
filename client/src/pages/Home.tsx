@@ -128,6 +128,11 @@ interface GameState {
   angularVel: number;   // Angular velocity (rad/s) - builds during swing, carries into freefall
   handWorldPositions: { right: V2; left: V2 }; // Actual rendered hand positions in screen space
   usedMarvelNames: Set<string>;
+  // Dive mechanics
+  timeDilation: number;      // Current time scale (1.0 = normal, 0.85 = slow)
+  dilationTimer: number;     // Countdown for dilation effect
+  diveBoostArmed: boolean;   // True when player released at apex and is diving
+  diveHeight: number;        // Y position when dive started (to measure fall distance)
 }
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -593,6 +598,10 @@ export default function Home() {
       angularVel: 0,
       handWorldPositions: { right: { x: 0, y: 0 }, left: { x: 0, y: 0 } },
       usedMarvelNames: usedMarvel,
+      timeDilation: 1.0,
+      dilationTimer: 0,
+      diveBoostArmed: false,
+      diveHeight: 0,
     };
   }, []);
 
@@ -686,9 +695,24 @@ export default function Home() {
 
     const groundY = (canvas.height / (window.devicePixelRatio || 1)) / ZOOM - GROUND_Y_OFFSET;
 
-    // Gravity
+    // Time dilation decay
+    if (state.dilationTimer > 0) {
+      state.dilationTimer -= dt;
+      if (state.dilationTimer <= 0) {
+        state.dilationTimer = 0;
+        state.timeDilation = 1.0;
+      }
+    }
+
+    // Gravity with dive ramp: when in freefall (no webs) and falling fast, increase gravity
+    // This creates the "gut-drop" roller coaster feel
     if (!state.onGround) {
-      state.vy += GRAVITY * dt;
+      let gravMult = 1.0;
+      // Dive ramp: if no webs and falling (vy > 200), ramp gravity up to 1.4x
+      if (state.webs.length === 0 && state.vy > 200) {
+        gravMult = 1.0 + Math.min((state.vy - 200) / 600, 0.4); // 1.0 to 1.4x
+      }
+      state.vy += GRAVITY * gravMult * dt;
     }
 
     // Web physics: rope with slack and tension
@@ -2709,9 +2733,14 @@ export default function Home() {
 
   const gameLoop = useCallback((ts: number) => {
     if (lastTRef.current === 0) lastTRef.current = ts;
-    const dt = (ts - lastTRef.current) / 1000;
+    let dt = (ts - lastTRef.current) / 1000;
     lastTRef.current = ts;
     if (!pausedRef.current) {
+      // Apply time dilation (slow-mo at apex)
+      const state = stateRef.current;
+      if (state && state.timeDilation < 1.0) {
+        dt *= state.timeDilation;
+      }
       update(dt);
     }
     render();
@@ -2746,6 +2775,17 @@ export default function Home() {
       state.webs = [];
       state.vy -= 120; // Stronger upward boost on release
       state.vx *= 1.15;
+
+      // Apex time dilation: if releasing near the top of the arc (low vy),
+      // trigger brief slow-mo so player can read the situation and time their next shot.
+      // This is the "hang in the air" moment before the dive.
+      if (Math.abs(state.vy) < 250 && state.py < (canvas.height / (window.devicePixelRatio || 1)) / ZOOM - GROUND_Y_OFFSET - 150) {
+        state.timeDilation = 0.4; // 40% speed (dramatic slow-mo)
+        state.dilationTimer = 0.5; // lasts 0.5s real time
+        state.diveBoostArmed = true;
+        state.diveHeight = state.py;
+      }
+
       sfx.webRelease();
       for (let i = 0; i < 6; i++) {
         state.particles.push({
@@ -2790,6 +2830,23 @@ export default function Home() {
       const usedHands = state.webs.map(w => w.hand);
       const hand: "right" | "left" = usedHands.includes("right") ? "left" : "right";
       state.webs.push({ anchor: grapple, ropeLen: dist, age: 0, hand });
+
+      // Dive boost: if player armed the boost by releasing at apex and has fallen significantly,
+      // reward with a speed multiplier on this swing. More fall distance = more boost.
+      if (state.diveBoostArmed) {
+        const fallDist = state.py - state.diveHeight; // positive = fell down
+        if (fallDist > 80) {
+          // Scale boost: 80px fall = 1.1x, 300px fall = 1.35x (capped)
+          const boostMult = 1.0 + Math.min((fallDist - 80) / 700, 0.35);
+          state.vx *= boostMult;
+          state.vy *= boostMult;
+        }
+        state.diveBoostArmed = false;
+        // End dilation immediately when web catches
+        state.timeDilation = 1.0;
+        state.dilationTimer = 0;
+      }
+
       sfx.webShoot();
       for (let i = 0; i < 4; i++) {
         state.particles.push({
